@@ -418,6 +418,11 @@ bool OpenGLManager::init_gl(bool popup_error)
         int version = 0;
 #if defined(__WXGTK__) && defined(wxHAS_EGL) && wxHAS_EGL
         if (is_running_on_wayland()) {
+            // Presets loaded during start-up get here before any canvas made the context current; a later call loads GL.
+            if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
+                BOOST_LOG_TRIVIAL(debug) << "OpenGL loader postponed: no current EGL context";
+                return false;
+            }
             // On EGL/Wayland, use EGL's resolver directly. Loading through
             // libGL can leave function pointers dangling after the temporary
             // loader handle is closed.

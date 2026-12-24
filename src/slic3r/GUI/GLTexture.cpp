@@ -828,9 +828,13 @@ void GLTexture::reset(bool bReleaseByCaller)
     if (!bReleaseByCaller) {
         if (m_id != INVAILD_ID)
             glsafe(::glDeleteTextures(1, &m_id));
+        if (m_buffer_id != UINT32_MAX)
+            glsafe(::glDeleteBuffers(1, &m_buffer_id));
     }
 
     m_id = INVAILD_ID;
+    m_buffer_id = UINT32_MAX;
+    m_buffer_size = 0;
     m_width = 0;
     m_height = 0;
     m_source = "";

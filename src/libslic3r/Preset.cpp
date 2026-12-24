@@ -490,6 +490,11 @@ std::string Preset::remove_invalid_keys(DynamicPrintConfig &config, const Dynami
     std::string incorrect_keys;
     for (const std::string &key : config.keys())
         if (! default_config.has(key)) {
+            // Known unused key in the cloud filament profiles: drop it without reporting an error for every file.
+            if (key == "dont_slow_down_outer_wall") {
+                config.erase(key);
+                continue;
+            }
             if (incorrect_keys.empty())
                 incorrect_keys = key;
             else {

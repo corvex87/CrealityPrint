@@ -222,9 +222,9 @@ void LoadOldPresets::getSubFileName(const std::string& zipFileName, std::vector<
                             } 
                             fileData.type = DefJson;
                             m_bIsOldPresets = true;
-                        } else if (target_file_path.parent_path() == m_temp_folder.string() + "\\materials") {
+                        } else if (target_file_path.parent_path() == m_temp_folder / "materials") {
                             fileData.type = Filament;
-                        } else if (target_file_path.parent_path() == m_temp_folder.string() + "\\processes") {
+                        } else if (target_file_path.parent_path() == m_temp_folder / "processes") {
                             fileData.type = Process;
                         }
                         vtSubFileName.push_back(std::move(fileData));

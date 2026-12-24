@@ -996,7 +996,7 @@ bool LegacyRenderer::load_toolpaths(const GCodeProcessorResult& gcode_result, co
 
         // ensure there is at least one vertex buffer
         if (v_multibuffer.empty()) {
-            BOOST_LOG_TRIVIAL(warning) << "v_multibuffer.empty(),  v_multibuffer.push_back(VertexBuffer())";
+            BOOST_LOG_TRIVIAL(trace) << "v_multibuffer.empty(),  v_multibuffer.push_back(VertexBuffer())";
             v_multibuffer.push_back(VertexBuffer(enable_mem_compress));        
         }
 

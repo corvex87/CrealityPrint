@@ -2369,6 +2369,7 @@ void BaseRenderer::init(ConfigOptionMode mode, PresetBundle* preset_bundle,bool 
         m_user_mode = mode;
         update_by_mode(m_user_mode);
         m_moves_slider->init_texture(true);
+        m_layers_slider->init_texture(false);
     } else {
         m_cliper_slider->init_texture(false);
     }
@@ -3824,11 +3825,6 @@ void BaseRenderer::render_legend(int canvas_width, int canvas_height)
                                 "In lite mode, only the essential toolpath data is displayed.\n"
                                 "If you need to view internal parameters such as infill, please disable this mode and "
                                 "re-slice the model.");
-                            ImGuiIO& io = ImGui::GetIO();
-                            BOOST_LOG_TRIVIAL(warning) << "GCodeViewer LiteMode tooltip, is_lite_mode=" << (is_lite_mode ? 1 : 0)
-                                                       << ", only_gcode_in_preview=" << (m_only_gcode_in_preview ? 1 : 0)
-                                                       << ", mouse_x=" << io.MousePos.x << ", mouse_y=" << io.MousePos.y;
-                            boost::log::core::get()->flush();
                             ImGui::SetTooltip("%s", tooltip.c_str());
                             /*ImGui::SetTooltip(_u8L("In lite mode, only the essential toolpath data is displayed.\n"
                                                    "If you need to view internal parameters such as infill, please disable this mode and "

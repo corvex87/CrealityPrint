@@ -15,6 +15,7 @@
 #include "libslic3r/Utils.hpp" // data_dir() for the macOS crash dump location
 #include <algorithm>
 #include <boost/algorithm/string.hpp> // icontains, for the alpha version folder
+#include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 #include <memory>
 
@@ -85,6 +86,16 @@ int GUI_Run(int argc, char **argv)
         input_files.erase(
             std::remove(input_files.begin(), input_files.end(), TEST_MODE_ARGUMENT),
             input_files.end());
+    }
+
+    // GUI_App changes the working directory to the log folder, so resolve relative file arguments now.
+    for (std::string &file : input_files) {
+        if (file.find("://") != std::string::npos)
+            continue;
+        boost::system::error_code     ec;
+        const boost::filesystem::path path(file);
+        if (path.is_relative() && boost::filesystem::exists(path, ec))
+            file = boost::filesystem::absolute(path).string();
     }
 
     const std::map<std::string, std::string> validity = config.validate(true);

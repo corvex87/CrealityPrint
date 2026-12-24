@@ -220,9 +220,9 @@ private:
     void* m_one_layer_on_hover_dark_id;
     void* m_one_layer_off_dark_id;
     void* m_one_layer_off_hover_dark_id;
-    void *m_pause_icon_id;
-    void *m_custom_icon_id;
-    void *m_delete_icon_id;
+    void *m_pause_icon_id{nullptr};
+    void *m_custom_icon_id{nullptr};
+    void *m_delete_icon_id{nullptr};
 
     DrawMode            m_draw_mode = dmRegular;
     Mode                m_mode          = SingleExtruder;
