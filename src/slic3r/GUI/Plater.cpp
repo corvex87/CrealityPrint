@@ -21900,7 +21900,7 @@ void Plater::send_gcode_finish(wxString name)
 void Plater::export_core_3mf()
 {
     wxString path = p->get_export_file(FT_3MF);
-    if (path.empty()) {
+    if (path.empty() || path == "<cancel>") { // get_export_file() returns "<cancel>" when the dialog is cancelled
         return;
     }
 
@@ -21966,7 +21966,7 @@ void Plater::export_core_3mf()
 void Plater::export_cxprj()
 {
     wxString path = p->get_export_file(FT_CXPROJECT);
-    if (path.empty()) {
+    if (path.empty() || path == "<cancel>") {
         return;
     }
     const std::string path_u8 = into_u8(path);
@@ -22086,7 +22086,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, boo
     } else {
         path = p->get_export_file(FT_STL, get_obj_name_idx_is_zero);
     }
-    if (path.empty()) {
+    if (path.empty() || path == "<cancel>") {
         return;
     }
     const std::string path_u8 = into_u8(path);
@@ -22362,7 +22362,7 @@ void Plater::export_stl(bool extended, bool selection_only, bool multi_stls, boo
     if (p->model.objects.empty()) { return; }
 
     wxString path = p->get_export_file(FT_AMF);
-    if (path.empty()) { return; }
+    if (path.empty() || path == "<cancel>") { return; }
     const std::string path_u8 = into_u8(path);
 
     wxBusyCursor wait;
@@ -22775,7 +22775,7 @@ void Plater::export_toolpaths_to_obj() const
         return;
 
     wxString path = p->get_export_file(FT_OBJ);
-    if (path.empty())
+    if (path.empty() || path == "<cancel>")
         return;
 
     wxBusyCursor wait;
