@@ -15,6 +15,11 @@ public:
     
     bool Create(wxWindow *parent, int flags = wxBORDER_NONE);
 
+#ifdef __WXGTK__
+    void Popup(wxWindow *focus = nullptr) override;
+    bool Show(bool show = true) override;
+#endif
+
 protected:
     virtual bool ShouldDismissOnTopWindowDeactivate() { return true; }
 

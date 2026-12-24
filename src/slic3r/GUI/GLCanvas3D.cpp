@@ -12653,11 +12653,18 @@ void GLCanvas3D::_render_process_toolbar() const
     wxPoint pos         = wxGetApp().params_panel()->ClientToScreen(wxPoint(0, 0));
     wxPoint sidebar_pos = plater.ClientToScreen(wxPoint(0, 0));
 
+    // wx reports logical pixels on GTK3 and macOS, the canvas uses framebuffer pixels.
+#if ENABLE_RETINA_GL
+    const int panel_offset = int((pos.y - sidebar_pos.y) * m_retina_helper->get_scale_factor());
+#else
+    const int panel_offset = pos.y - sidebar_pos.y;
+#endif
+
     int param_margin_top = 50 * get_scale();
-    if ((pos.y - sidebar_pos.y) < (150 * get_scale())) {
+    if (panel_offset < (150 * get_scale())) {
         param_margin_top = 80 * get_scale();
     }
-    int margin_top = pos.y - sidebar_pos.y + param_margin_top;
+    int margin_top = panel_offset + param_margin_top;
 
     const Size cnv_size     = get_canvas_size();
     float      view_scale   = wxGetApp().plater()->get_current_canvas3D()->get_scale();

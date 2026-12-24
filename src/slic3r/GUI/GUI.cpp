@@ -15,6 +15,8 @@
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/any.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/uuid/detail/md5.hpp>
 #include <boost/algorithm/hex.hpp>
 
@@ -599,7 +601,15 @@ void desktop_open_any_folder( const std::string path )
 #elif __APPLE__
     openFolderForFile(from_u8(path));
 #else
-    const char *argv[] = {"xdg-open", path.data(), nullptr};
+    // xdg-open on a file opens the file itself, so pass the folder that contains it.
+    std::string folder = path;
+    boost::system::error_code ec;
+    if (!boost::filesystem::is_directory(boost::filesystem::path(path), ec)) {
+        const std::string parent = boost::filesystem::path(path).parent_path().string();
+        if (!parent.empty())
+            folder = parent;
+    }
+    const char *argv[] = {"xdg-open", folder.c_str(), nullptr};
 
     // Check if we're running in an AppImage container, if so, we need to remove AppImage's env vars,
     // because they may mess up the environment expected by the file manager.

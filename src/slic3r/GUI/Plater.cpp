@@ -10946,7 +10946,13 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type, bool get_obj_nam
 
     wxFileDialog dlg(q, dlg_title,
                      is_shapes_dir(out_dir) ? from_u8(wxGetApp().app_config->get_last_dir()) : from_path(output_file.parent_path()),
-                     from_path(output_file.stem()), wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT | wxPD_APP_MODAL);
+#ifdef __WXGTK__
+                     // GTK checks for an existing file under exactly this name, so include the extension.
+                     from_path(output_file.filename()),
+#else
+                     from_path(output_file.stem()),
+#endif
+                     wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT | wxPD_APP_MODAL);
 
     int result = dlg.ShowModal();
     if (result == wxID_CANCEL)
@@ -10961,9 +10967,23 @@ wxString Plater::priv::get_export_file(GUI::FileType file_type, bool get_obj_nam
     std::string dlg_wildcard = dlg.GetWildcard().ToStdString();
     std::string pattern      = "(*" + extension + ")|";
 
+#ifdef __WXGTK__
+    if (dlg_wildcard.find(pattern) == std::string::npos && !boost::iequals(extension, output_file.extension().string())) {
+        out_path += output_file.extension().string();
+        // GTK only asked about the name without the appended extension.
+        boost::system::error_code ec;
+        if (fs::exists(into_path(out_path), ec)) {
+            MessageDialog msg(q, wxString::Format(_L("The file %s already exists\nDo you want to replace it?"), out_path),
+                              _L("Confirm Save As"), wxYES_NO | wxICON_WARNING);
+            if (msg.ShowModal() != wxID_YES)
+                return get_export_file(file_type, get_obj_name_idx_is_zero);
+        }
+    }
+#else
     if (dlg_wildcard.find(pattern) == std::string::npos) {
         out_path += output_file.extension().string();
     }
+#endif
     // #ifdef __WXMSW__
     //         boost::system::error_code ec;
     //         if (boost::filesystem::exists(into_u8(out_path), ec)) {

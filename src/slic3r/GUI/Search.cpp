@@ -627,6 +627,20 @@ SearchDialog::SearchDialog(OptionsSearcher *searcher, Preset::Type type, wxWindo
     search_line->Bind(wxEVT_KEY_DOWN, &SearchDialog::OnKeyDown, this);
     search_line2 = search_line->GetTextCtrl();
 
+#ifdef __WXGTK__
+    // The search field is inside the popup here, so an unhandled Esc would propagate to the window
+    // holding the popup and close a settings dialog underneath it.
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &e) {
+        if (e.GetKeyCode() != WXK_ESCAPE) {
+            e.Skip();
+            return;
+        }
+        Die();
+        // Runs after the exit event has shown the search button again.
+        CallAfter([this] { m_search_item_tag->SetFocus(); });
+    });
+#endif
+
     // scroll window
     m_scrolledWindow = new ScrolledWindow(m_client_panel, wxID_ANY, wxDefaultPosition, wxSize(POPUP_WIDTH * em - (em + em /2), POPUP_HEIGHT * em), wxVSCROLL, 6, 6);
     m_scrolledWindow->SetMarginColor(m_bg_colour);

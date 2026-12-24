@@ -6,6 +6,7 @@
 #include <wx/dcclient.h>
 #include <wx/dcgraph.h>
 #include <wx/image.h>
+#include <algorithm>
 #include <boost/log/trivial.hpp>
 
 BEGIN_EVENT_TABLE(TextInput, wxPanel)
@@ -239,7 +240,8 @@ void TextInput::DoSetSize(int x, int y, int width, int height, int sizeFlags)
         textPos.x += labelSize.x;
     if (text_ctrl) {
         wxSize textSize = text_ctrl->GetSize();
-        textSize.x      = size.x - textPos.x - labelSize.x - m_LeftMargin * 2;
+        // GTK rejects negative sizes.
+        textSize.x      = std::max(size.x - textPos.x - labelSize.x - m_LeftMargin * 2, 0);
         text_ctrl->SetSize(textSize);
         text_ctrl->SetPosition({textPos.x, (size.y - textSize.y) / 2});
     }
@@ -344,7 +346,6 @@ void TextInput::paintEvent(wxPaintEvent &evt)
         }
 #endif
 
-        boost::log::core::get()->flush();
         return ok; // 全部流程完成后统一返回状态
     };
     bool res = checkDCstate(dc, __FUNCTION__);

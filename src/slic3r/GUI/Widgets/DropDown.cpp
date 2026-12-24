@@ -9,6 +9,7 @@
 
 #ifdef __WXGTK__
 #include <gtk/gtk.h>
+#include "slic3r/GUI/LinuxDisplayBackend.hpp"
 #endif
 
 wxDEFINE_EVENT(EVT_DISMISS, wxCommandEvent);
@@ -20,6 +21,33 @@ constexpr int SCROLLBAR_MARGIN_DIP    = 2;
 constexpr int SCROLLBAR_MIN_THUMB_DIP = 24;
 // Extra hit area on each side of the bar so it is easy to grab.
 constexpr int SCROLLBAR_GRAB_PAD_DIP  = 4;
+
+#ifdef __WXGTK__
+// On Wayland "screen" coordinates are relative to the toplevel, while wxDisplay reports global ones,
+// so the list has to be bounded by the client area of its toplevel instead of by the monitor.
+wxRect toplevel_bounds(wxWindow *window)
+{
+    wxWindow *top = wxGetTopLevelParent(window);
+    // wx also counts popups as toplevels; go up to the real window.
+    while (top && dynamic_cast<wxPopupWindow *>(top) && top->GetParent())
+        top = wxGetTopLevelParent(top->GetParent());
+    if (!top)
+        return wxRect();
+    return wxRect(top->ClientToScreen(wxPoint(0, 0)), top->GetClientSize());
+}
+
+// Same placement rules as wxPopupWindow::Position(), which looks up a monitor from the given point.
+wxPoint position_in_bounds(const wxPoint &origin, int offset_y, const wxSize &size, const wxRect &bounds)
+{
+    int x = origin.x;
+    int y = origin.y + offset_y;
+    if (y + size.y > bounds.y + bounds.height && origin.y > size.y)
+        y = origin.y - size.y;
+    if (x + size.x > bounds.x + bounds.width)
+        x = std::max(bounds.x, bounds.x + bounds.width - size.x);
+    return wxPoint(x, y);
+}
+#endif
 } // namespace
 
 BEGIN_EVENT_TABLE(DropDown, PopupWindow)
@@ -699,6 +727,10 @@ void DropDown::autoPosition()
         if (display_idx == wxNOT_FOUND)
             display_idx = 0;
         wxRect boundary = wxDisplay(static_cast<unsigned>(display_idx)).GetClientArea();
+#ifdef __WXGTK__
+        if (m_dpi_reference && Slic3r::GUI::is_running_on_wayland())
+            boundary = toplevel_bounds(m_dpi_reference);
+#endif
 
         // Always open downwards, never flip above the anchor: when there is not
         // enough room below, clip the height and let the user scroll instead.
@@ -743,7 +775,18 @@ void DropDown::autoPosition()
         wxPoint pos = GetParent()->ClientToScreen(wxPoint(0, -6));
         wxPoint old = GetPosition();
         wxSize size = GetSize();
-        Position(pos, {0, GetParent()->GetSize().y + 12 - 6 + m_drapDownGap});
+        auto place = [this, pos]() {
+            const int offset_y = GetParent()->GetSize().y + 12 - 6 + m_drapDownGap;
+#ifdef __WXGTK__
+            if (Slic3r::GUI::is_running_on_wayland()) {
+                const wxPoint pt = position_in_bounds(pos, offset_y, GetSize(), toplevel_bounds(GetParent()));
+                Move(pt.x, pt.y, wxSIZE_NO_ADJUSTMENTS);
+                return;
+            }
+#endif
+            Position(pos, {0, offset_y});
+        };
+        place();
         if (old != GetPosition()) {
             size = rowSize;
             size.y = 0;
@@ -757,12 +800,16 @@ void DropDown::autoPosition()
             if (size != GetSize()) {
                 wxWindow::SetSize(size);
                 offset = wxPoint();
-                Position(pos, {0, GetParent()->GetSize().y + 12 - 6 + m_drapDownGap});
+                place();
             }
         }
         if (GetPosition().y > pos.y) {
             // may exceed
             auto drect = wxDisplay(GetParent()).GetGeometry();
+#ifdef __WXGTK__
+            if (Slic3r::GUI::is_running_on_wayland())
+                drect = toplevel_bounds(GetParent());
+#endif
             if (GetPosition().y + size.y + 10 > drect.GetBottom()) {
                 int available_height = drect.GetBottom() - GetPosition().y - 10;
                 if (available_height < rowSize.y * 2)
@@ -791,6 +838,11 @@ void DropDown::autoPosition()
     const wxSize  parent_size = parent->GetSize();
     wxRect boundary = wxDisplay(parent).GetClientArea();
 
+#ifdef __WXGTK__
+    if (Slic3r::GUI::is_running_on_wayland()) {
+        boundary = toplevel_bounds(parent);
+    } else
+#endif
     if (wxWindow *top_window = wxGetTopLevelParent(parent)) {
         const wxRect top_rect(top_window->ClientToScreen(wxPoint(0, 0)), top_window->GetClientSize());
         const int left   = std::max(boundary.GetLeft(), top_rect.GetLeft());
@@ -879,7 +931,8 @@ void DropDown::mouseDown(wxMouseEvent& event)
     // force calc hover item again
     mouseMove(event);
     pressedDown = true;
-    CaptureMouse();
+    if (!HasCapture())
+        CaptureMouse();
     dragStart   = event.GetPosition();
 }
 

@@ -5,6 +5,8 @@
 
 #include <wx/dcgraph.h>
 
+#include <algorithm>
+
 wxDEFINE_EVENT(EVT_SPINCTRL_TEXT, wxCommandEvent);
 
 BEGIN_EVENT_TABLE(SpinInput, wxPanel)
@@ -242,12 +244,13 @@ void SpinInput::messureSize()
     StaticBox::SetSize(size);
     SetMinSize(wxSize(GetMinWidth(), size.y));
 
-    wxSize btnSize = {FromDIP(14), (size.y - FromDIP(4)) / 2};
+    // Clamped, as GTK rejects the negative sizes computed before the control is laid out.
+    wxSize btnSize = {FromDIP(14), std::max((size.y - FromDIP(4)) / 2, 0)};
     btnSize.x = btnSize.x * btnSize.y / std::max(1, FromDIP(10));
     wxClientDC dc(this);
     dc.SetFont(GetFont());
     labelSize  = dc.GetMultiLineTextExtent(GetLabel());
-    textSize.x = size.x - labelSize.x - btnSize.x - FromDIP(16);
+    textSize.x = std::max(size.x - labelSize.x - btnSize.x - FromDIP(16), 0);
     text_ctrl->SetSize(textSize);
     text_ctrl->SetPosition({FromDIP(6) + btnSize.x, (size.y - textSize.y) / 2});
     button_inc->SetSize(btnSize);
@@ -361,7 +364,7 @@ void SpinInput::keyPressed(wxKeyEvent &event)
         if (!text_ctrl->GetValue().ToLong(&value)) { value = val; }
         if (event.GetKeyCode() == WXK_DOWN && value > min) {
             --value;
-        } else if (event.GetKeyCode() == WXK_UP && value + 1 < max) {
+        } else if (event.GetKeyCode() == WXK_UP && value < max) {
             ++value;
         }
         if (value != val) {
