@@ -265,11 +265,24 @@ void rename_with_retry(const fs::path& from, const fs::path& to)
         throw fs::filesystem_error("Cannot rename migration directory", from, to, error);
     }
 }
+// Data versions for which import rules exist. Release builds use the "8.0" directory while the
+// rules were only registered for "7.3", so an upgrade from 7.2 and earlier silently started with
+// an empty configuration. Both targets import the same way.
+static bool has_migration_rules(const std::string& data_version)
+{
+    return data_version == "7.3" || data_version == "8.0";
+}
+// Older data directories to import from, newest first.
+static std::vector<std::string> legacy_data_versions(const std::string& data_version)
+{
+    if (data_version == "8.0") return {"7.3", "7.0", "6.0"};
+    return {"7.0", "6.0"};
+}
 void preserve_user_directory(const Options& o, fs::path source)
 {
     const auto target = fs::absolute(o.target).lexically_normal();
     const std::string suffix = o.alpha ? " Alpha" : "";
-    if (o.data_version != "7.3" || target.filename().u8string() != o.data_version + suffix) return;
+    if (!has_migration_rules(o.data_version) || target.filename().u8string() != o.data_version + suffix) return;
     const auto parent = target.parent_path();
     check_path(parent); check_path(target);
     fs::create_directories(parent);
@@ -280,8 +293,8 @@ void preserve_user_directory(const Options& o, fs::path source)
     try { retryable = runtime_only(target); } catch (const std::exception&) {}
     if (fs::exists(target / "migration" / "user-fallback.json") && !retryable) return;
     if (source.empty()) {
-        for (const auto& version : {"7.0", "6.0"}) {
-            const auto candidate = parent / fs::u8path(std::string(version) + suffix);
+        for (const auto& version : legacy_data_versions(o.data_version)) {
+            const auto candidate = parent / fs::u8path(version + suffix);
             check_path(candidate);
             std::error_code probe_error;
             bool has_data = fs::is_directory(candidate / "user", probe_error);
@@ -525,11 +538,11 @@ static Result initialize_impl(const Options& o, fs::path& fallback_source)
             throw Error("Existing target configuration needs recovery; refusing to overwrite it");
         }
         if (!runtime_only(target)) throw Error("Target contains existing user data; refusing to overwrite it");
-        if (o.data_version != "7.3") throw Error("No migration rules registered for data version " + o.data_version);
+        if (!has_migration_rules(o.data_version)) throw Error("No migration rules registered for data version " + o.data_version);
         Json report = {{"warnings", Json::array()}, {"quarantined", Json::array()}, {"skipped_sources", Json::array()}, {"copied_files", Json::array()}};
         fs::path source, config_file; Json config;
-        for (const auto& version : {"7.0", "6.0"}) {
-            const auto candidate = parent / fs::u8path(std::string(version) + suffix);
+        for (const auto& version : legacy_data_versions(o.data_version)) {
+            const auto candidate = parent / fs::u8path(version + suffix);
             if (!fs::exists(candidate)) continue;
             check_path(candidate);
             Json attempts = Json::array();
