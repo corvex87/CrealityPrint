@@ -170,9 +170,9 @@ namespace Slic3r {
             std::string m_curDeviceDN="";
             #ifdef __WXGTK__
             // When using GTK, there may be a problem of synthetic dirty area failure, so perform a low-frequency refresh
-            wxTimer* m_freshTimer;
+            wxTimer* m_freshTimer { nullptr };
             #endif
-            DM::ThreadController _ctrl;
+            std::shared_ptr<DM::ThreadController> _ctrl; // stop flag of the running LAN diagnosis
             std::chrono::steady_clock::time_point lastSendTime;
             std::mutex sendMutex;
             std::unique_ptr<CloudDeviceMqttSession> m_cloud_mqtt;

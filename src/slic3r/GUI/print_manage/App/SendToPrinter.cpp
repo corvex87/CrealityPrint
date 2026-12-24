@@ -10,6 +10,7 @@
 #include "slic3r/Utils/TestHelper.hpp"
 
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <set>
 #include <wx/sizer.h>
@@ -1054,14 +1055,13 @@ void CxSentToPrinterDialog::handle_send_3mf(const nlohmann::json& json_data)
         // 把所有盘的 gcode 都打进 3mf 包（与"导出所有切片文件"行为一致）。
         // export_3mf 内部会为每个盘共享同一时间戳生成 task_id 并写入对应 gcode。
         int result = m_plater->export_3mf(tmp_3mf_path, SaveStrategy::UploadToPrinter);
-        if (result < 0) {
-            BOOST_LOG_TRIVIAL(warning) << "handle_send_3mf: export_3mf failed";
-            return;
-        }
+        // OnScriptMessage() reports exceptions to the page, which already shows "Uploading".
+        if (result < 0)
+            throw std::runtime_error("handle_send_3mf: export_3mf failed");
     }
 
     if (tmp_3mf_path.empty())
-        return;
+        throw std::runtime_error("handle_send_3mf: no 3mf file to send");
 
     m_last_send_format = "3MF";
     m_print_send_fired = false;
@@ -1277,6 +1277,8 @@ void CxSentToPrinterDialog::handle_send_gcode(const nlohmann::json& json_data)
     }
 
     PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_plate(plateIndex);
+    if (!plate)
+        throw std::runtime_error("handle_send_gcode: plate not found");
     if (plate) {
 
         m_last_send_format = "GCode";
@@ -1290,10 +1292,10 @@ void CxSentToPrinterDialog::handle_send_gcode(const nlohmann::json& json_data)
         {
             // upload analytics data here
             auto device = DM::DataCenter::Ins().get_printer_data(ipAddress.ToStdString());
+            // Missing device data only affects the statistics, not the upload.
             if (!device.valid || device.mac.empty()) {
                 BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Invalid device data for IP=" << ipAddress.ToStdString();
-                return;
-            }
+            } else {
             AnalyticsDataUploadManager::getInstance().triggerUploadTasks(AnalyticsUploadTiming::ON_CLICK_START_PRINT_CMD,
                                                                             {AnalyticsDataEventType::ANALYTICS_GLOBAL_PRINT_PARAMS,
                                                                              AnalyticsDataEventType::ANALYTICS_OBJECT_PRINT_PARAMS}, plateIndex,device.mac);
@@ -1303,6 +1305,7 @@ void CxSentToPrinterDialog::handle_send_gcode(const nlohmann::json& json_data)
             AnalyticsEventPayload payload2;
             payload2.type = AnalyticsDataEventType::ANALYTICS_OBJECT_PRINT_PARAMS;
             AnalyticsDataUploadManager::getInstance().triggerUploadTasksWithPayload(payload2, plateIndex, device.mac);
+            }
         }
 
         std::string gcodeFilePath;
@@ -1315,7 +1318,7 @@ void CxSentToPrinterDialog::handle_send_gcode(const nlohmann::json& json_data)
             }
 
             if (gcodeFilePath.empty())
-                return;
+                throw std::runtime_error("handle_send_gcode: no G-code file to send");
 
         }
         else{

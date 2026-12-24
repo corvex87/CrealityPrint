@@ -845,14 +845,21 @@ bool WebView::RunScript(wxWebView *webView, wxString const &javascript)
         return true;
 #else
         WebKitWebView *wkWebView = (WebKitWebView *) webView->GetNativeBackend();
+        if (wkWebView == nullptr)
+            return false;
         webkit_web_view_run_javascript(
             wkWebView, javascript.utf8_str(), NULL,
             [](GObject *wkWebView, GAsyncResult *res, void *) {
                 GError * error = NULL;
                 auto result = webkit_web_view_run_javascript_finish((WebKitWebView*)wkWebView, res, &error);
-                if (!result)
-                    g_error_free (error);
-                else
+                if (!result) {
+                    // Limited, because progress messages can fail many times a second while a page loads.
+                    static unsigned failures = 0;
+                    if (++failures <= 20 || failures % 100 == 0)
+                        BOOST_LOG_TRIVIAL(warning) << "WebView::RunScript failed (" << failures << "): "
+                                                   << (error ? error->message : "unknown error");
+                    g_clear_error (&error);
+                } else
                     webkit_javascript_result_unref (result);
         }, NULL);
         return true;

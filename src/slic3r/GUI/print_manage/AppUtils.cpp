@@ -2,6 +2,7 @@
 #include "../Widgets/WebView.hpp"
 #include "../GUI.hpp"
 
+#include <boost/asio.hpp>
 #include <boost/uuid/detail/md5.hpp>
 #include "libslic3r/Utils.hpp"
 #include <algorithm>
@@ -87,6 +88,22 @@ namespace DM{
 
         return domain;
     }
+    // Reduces "ip", "ip:port" or "ip(printerId)" to a plain IP literal; empty if it is anything else.
+    // The result is placed on a command line, so nothing but an address may pass.
+    static std::string normalize_ip_literal(const std::string& text)
+    {
+        std::string host = text.substr(0, text.find('('));
+        const size_t colon = host.find(':');
+        if (colon != std::string::npos && host.find(':', colon + 1) == std::string::npos)
+            host.erase(colon);
+        // An IPv6 scope id ("%eth0") is free text.
+        if (host.find('%') != std::string::npos || host.find('\0') != std::string::npos)
+            return {};
+        boost::system::error_code ec;
+        const auto address = boost::asio::ip::make_address(host, ec);
+        return ec ? std::string() : address.to_string();
+    }
+
     bool LANConnectCheck::pingHostWithRetry(const std::string& ip, ThreadController& ctrl, int retries, int timeout_ms, int delay_ms) {
         int attempt = 0;
 
@@ -149,7 +166,6 @@ namespace DM{
     }
     // 使用 Boost.Asio 检查端口
     bool LANConnectCheck::isPortOpen(const std::string& ip, int port, ThreadController& ctrl) {
-        using boost::asio::deadline_timer;
         using boost::asio::ip::tcp;
         try {
             boost::asio::io_service io_service;
@@ -157,23 +173,18 @@ namespace DM{
             tcp::endpoint endpoint(boost::asio::ip::address::from_string(ip), port);
 
             // 异步连接+超时控制
-            bool connected = false;
+            bool finished = false;
             boost::system::error_code ec;
             socket.async_connect(endpoint, [&](const boost::system::error_code& error) {
                 ec = error;
-                io_service.stop();
+                finished = true;
                 });
 
             // 可中断的IO等待
-            std::thread io_thread([&] { io_service.run(); });
-            while (io_service.run_one()) {
-                if (ctrl.waitForStop(std::chrono::milliseconds(100))) {
-                    socket.close();
-                    break;
-                }
-            }
-            io_thread.join();
-            return !ec;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!finished && !ctrl.isStopRequested() && std::chrono::steady_clock::now() < deadline)
+                io_service.run_for(std::chrono::milliseconds(100));
+            return finished && !ec;
         }
         catch (const std::exception& e) {
             std::cerr << "Fuction isPortOpen Exception: " << e.what() << std::endl;
@@ -337,8 +348,12 @@ namespace DM{
 #include <cstdlib>
     int LANConnectCheck::checkLan(const std::string& ip, bool secure_connection, int wss_port, ThreadController& ctrl)
     {
-        std::string deviceIP = ip; // 替换为目标设备IP
+        const std::string deviceIP = normalize_ip_literal(ip);
         int errorcode = 0;
+        if (deviceIP.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << "checkLan: not an IP address, diagnosis skipped";
+            return 1;
+        }
         // 第一阶段：检查设备是否在线（ping测试）
         if (!pingHostWithRetry(deviceIP, ctrl)) {
             if (ctrl.isStopRequested()) return -1;  // 中断代码

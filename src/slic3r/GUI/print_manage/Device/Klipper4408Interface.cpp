@@ -2,6 +2,8 @@
 #include "LanPrinterProxy.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "libslic3r/Utils.hpp"
+#include <boost/filesystem.hpp>
+#include <boost/filesystem/fstream.hpp>
 #include <boost/log/trivial.hpp>
 #include <curl/curl.h>
 #include <string>
@@ -47,6 +49,19 @@ std::future<void> Klipper4408Interface::sendFileToDevice(const std::string& serv
         if (uploadStatusCallback)
             uploadStatusCallback(601);
         return;
+    }
+    // Http would send a file it cannot open as an empty upload; the send page explains code 26.
+    {
+        boost::system::error_code ec;
+        const boost::filesystem::path source(localFilePath);
+        const bool has_content = boost::filesystem::is_regular_file(source, ec) && !ec &&
+                                 boost::filesystem::file_size(source, ec) > 0 && !ec;
+        if (!has_content || !boost::filesystem::ifstream(source, std::ios::in | std::ios::binary).is_open()) {
+            BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Cannot read the file to upload") % uploadFileName;
+            if (uploadStatusCallback)
+                uploadStatusCallback(CURLE_READ_ERROR);
+            return;
+        }
     }
     auto http = Slic3r::Http::post(urlUpload);
     LanPrinterProxy::apply(http);

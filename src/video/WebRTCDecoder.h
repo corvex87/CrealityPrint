@@ -18,7 +18,10 @@
 #include <yangutil/sys/YangMath.h>
 
 //}
+#include <atomic>
 #include <future>
+#include <mutex>
+#include <vector>
 #include <functional>
 #include <boost/asio.hpp>
 class WebRTCDecoder :  public YangSysMessageI
@@ -40,14 +43,15 @@ public:
     int width();
     int height();
     void receiveFrame(); 
-    std::vector<unsigned char>& getFrameData();
+    std::vector<unsigned char> getFrameData();
 
 private:
-    bool m_isStop = false;
-    Status m_status = STOPPED;
+    std::atomic<bool> m_isStop{false};
+    std::atomic<Status> m_status{STOPPED};
     YangPlayerHandle* m_player;
     YangFrame m_frame;
-    std::mutex frame_mutex_;
+    std::mutex frame_mutex_; // serialises startPlay()
+    std::mutex m_frame_data_mutex; // guards m_frame_data, only held for a copy or swap
     static WebRTCDecoder *g_pSingleton;
     boost::asio::ip::tcp::socket* m_psocket=nullptr;
     std::vector<unsigned char> m_frame_data;

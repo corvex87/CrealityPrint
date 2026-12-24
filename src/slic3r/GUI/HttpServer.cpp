@@ -841,6 +841,29 @@ void session::handle_proxy_request(const std::string& url)
     }
 }
 
+// True only if file exists and, with links and ".." resolved, lies below root.
+static bool is_path_inside_root(const boost::filesystem::path& root, const boost::filesystem::path& file)
+{
+    boost::system::error_code ec;
+    const boost::filesystem::path real_root = boost::filesystem::canonical(root, ec);
+    if (ec)
+        return false;
+    const boost::filesystem::path real_file = boost::filesystem::canonical(file, ec);
+    if (ec)
+        return false;
+
+    // Compare whole components, so that "web-other" does not count as being inside "web".
+    auto file_it = real_file.begin();
+    for (auto root_it = real_root.begin(); root_it != real_root.end(); ++root_it) {
+        if (root_it->empty() || *root_it == ".") // a trailing slash
+            continue;
+        if (file_it == real_file.end() || *file_it != *root_it)
+            return false;
+        ++file_it;
+    }
+    return file_it != real_file.end();
+}
+
 std::shared_ptr<HttpServer::Response> HttpServer::creality_handle_request(const std::string& url)
 {
     BOOST_LOG_TRIVIAL(warning) << "creality server: get_response:"<<url;
@@ -848,12 +871,21 @@ std::shared_ptr<HttpServer::Response> HttpServer::creality_handle_request(const 
     std::string params;
     parse_url(url, path, params);
     boost::filesystem::path currentPath = boost::filesystem::path(resources_dir()).append("web");
+    // Directory the requested file has to stay in.
+    boost::filesystem::path allowed_root = currentPath;
+    std::string relative_path = path;
     
     if (path.find("/resources") == 0) {
-        currentPath = boost::filesystem::path(resources_dir()).parent_path();
+        currentPath = boost::filesystem::path(resources_dir());
+        allowed_root = currentPath;
+        relative_path.erase(0, std::string("/resources").size());
     }
     if (path.find("/creality_presets") == 0) {
-        currentPath = fs::temp_directory_path();
+        boost::system::error_code ec;
+        currentPath = fs::temp_directory_path(ec);
+        if (ec)
+            return std::make_shared<ResponseNotFound>();
+        allowed_root = boost::filesystem::path(currentPath).append("creality_presets");
     }
     if(path.find("/login") == 0) {
         std::string   result_url = url_get_param(url, "result_url");
@@ -970,10 +1002,14 @@ std::shared_ptr<HttpServer::Response> HttpServer::creality_handle_request(const 
         const bool is_printer_cover = path.compare(0, 15, "/printer-cover/") == 0;
         const std::string request_path = is_printer_cover
             ? printer_cover_route_path(path, data_dir(), resources_dir())
-            : currentPath.append(path=="/"?"index.html":path).string();
-        if (request_path.empty())
+            : currentPath.append(relative_path=="/"?"index.html":relative_path).string();
+        if (request_path.empty() || request_path.find('\0') != std::string::npos)
             return std::make_shared<ResponseNotFound>();
         fs::path file_path(request_path);
+
+        // Printer covers are looked up by validated name and may come from data_dir().
+        if (!is_printer_cover && !is_path_inside_root(allowed_root, file_path))
+            return std::make_shared<ResponseNotFound>();
 
         if (!fs::exists(file_path) ||!fs::is_regular_file(file_path)) {
             // 文件不存在或者不是常规文件，返回404错误

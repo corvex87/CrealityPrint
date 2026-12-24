@@ -1,5 +1,7 @@
 #include"cxmdns.h"
 #include"mdns.h"
+#include <algorithm>
+#include <chrono>
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS 1
 #endif
@@ -68,7 +70,10 @@ namespace cxnet
 		saddr->sa_len = sizeof(addr);
 #endif
 		mdns_ssize_t ret = recvfrom(sock, (char*)buffer, (mdns_size_t)capacity, 0, saddr, &addrlen);
-		if (ret <= 0)
+		if (ret < 12) // shorter than a DNS header
+			return;
+		// Devices are addressed by IPv4 only; they answer on that socket as well.
+		if (saddr->sa_family != AF_INET)
 			return;
 
 		size_t data_size = (size_t)ret;
@@ -128,15 +133,18 @@ namespace cxnet
 			uint32_t ttl = mdns_ntohl(data);
 			data += 2;
 			uint16_t length = mdns_ntohs(data++);
-			if (length > (data_size - offset))
+			const size_t rdata_offset = MDNS_POINTER_DIFF(data, buffer);
+			if (length > (data_size - rdata_offset))
 				return;
+			// Next record; everything below works on offsets.
+			data = (const uint16_t*)MDNS_POINTER_OFFSET(buffer, rdata_offset + length);
 
-			static char addrbuf[64];
-			static char entrybuf[256];
-			static char namebuf[256];
+			char addrbuf[64];
+			char entrybuf[256];
+			char namebuf[256];
 
 			if (is_answer) {
-				offset = MDNS_POINTER_DIFF(data, buffer);
+				offset = rdata_offset;
 				(void)sizeof(sock);
 				(void)sizeof(query_id);
 				(void)sizeof(name_length);
@@ -148,7 +156,7 @@ namespace cxnet
 					mdns_string_t namestr = mdns_record_parse_ptr(buffer, data_size, offset, length,
 						namebuf, sizeof(namebuf));
 					if (!namestr.str || namestr.length == 0) {
-						return;
+						continue;
 					}
 					const std::string answer_name(namestr.str, namestr.length);
 					bool bFound = false;
@@ -159,12 +167,16 @@ namespace cxnet
 					}
 					if (!bFound)
 					{
-						return;
+						continue;
 					}
 
 					char ip[16] = { 0 };
-					sscanf(fromaddrstr.str, "%[^:]", ip);
-					retmachineInfos.push_back({ ip, answer_name });
+					sscanf(fromaddrstr.str, "%15[^:]", ip);
+					// The query is repeated, so the same answer can arrive several times.
+					const bool known = std::any_of(retmachineInfos.begin(), retmachineInfos.end(),
+						[&](const machine_info& info) { return info.machineIp == ip && info.answer == answer_name; });
+					if (!known)
+						retmachineInfos.push_back({ ip, answer_name });
 				}
 			}
 		}
@@ -205,22 +217,39 @@ namespace cxnet
 		}
 		printf("Opened %d socket%s for DNS-SD\n", num_sockets, num_sockets > 1 ? "s" : "");
 		printf("Sending DNS-SD discovery\n");
-		for (int isock = 0; isock < num_sockets; ++isock) {
-			if (mdns_discovery_send(sockets[isock]))
-				printf("Failed to send DNS-DS discovery: %s\n", strerror(errno));
-		}
 		size_t capacity = 2048;
 		void* buffer = malloc(capacity);
 		size_t recordNum = 0;
 		void* user_data = 0;
 
-		// This is a simple implementation that loops for 5 seconds or as long as we get replies
+		// Listen for 5 seconds. The query is repeated because a multicast frame is easily lost on Wi-Fi.
+		using clock = std::chrono::steady_clock;
+		const clock::time_point start = clock::now();
+		const clock::time_point deadline = start + std::chrono::seconds(5);
+		const std::chrono::milliseconds query_times[] = { std::chrono::milliseconds(0), std::chrono::milliseconds(1000), std::chrono::milliseconds(3000) };
+		const size_t query_count = sizeof(query_times) / sizeof(query_times[0]);
+		size_t queries_sent = 0;
 		int res;
 		printf("Reading DNS-SD replies\n");
-		do {
+		while (true) {
+			clock::time_point now = clock::now();
+			if (now >= deadline)
+				break;
+			if (queries_sent < query_count && now >= start + query_times[queries_sent]) {
+				++queries_sent;
+				for (int isock = 0; isock < num_sockets; ++isock) {
+					if (mdns_discovery_send(sockets[isock]))
+						printf("Failed to send DNS-DS discovery: %s\n", strerror(errno));
+				}
+			}
+			clock::time_point wake_up = deadline;
+			if (queries_sent < query_count)
+				wake_up = start + query_times[queries_sent];
+			now = clock::now();
+			const long long wait_us = wake_up > now ? std::chrono::duration_cast<std::chrono::microseconds>(wake_up - now).count() : 0;
 			struct timeval timeout;
-			timeout.tv_sec = 5;
-			timeout.tv_usec = 0;
+			timeout.tv_sec = (long)(wait_us / 1000000);
+			timeout.tv_usec = (long)(wait_us % 1000000);
 
 			int nfds = 0;
 			fd_set readfs;
@@ -241,7 +270,13 @@ namespace cxnet
 					}
 				}
 			}
-		} while (res > 0);
+#ifndef _WIN32
+			else if (res < 0 && errno == EINTR)
+				continue;
+#endif
+			else if (res < 0)
+				break;
+		}
 
 		free(buffer);
 		//

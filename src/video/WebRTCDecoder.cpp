@@ -42,11 +42,8 @@ WebRTCDecoder* WebRTCDecoder::GetInstance()
 void WebRTCDecoder::stopPlay()
 {
     m_isStop = true;
-    std::future_status status = m_playFutrue.wait_for(std::chrono::seconds(2));
-    if (status == std::future_status::ready)
-	{
-		//cout << "线程执行完" << endl;
-	}	
+    if (m_playFutrue.valid())
+        m_playFutrue.wait_for(std::chrono::seconds(2));
     if (m_player) m_player->stopPlay();
 
 }
@@ -67,13 +64,18 @@ void WebRTCDecoder::startPlay(const std::string& strUrl)
     
     if(m_status == CONNECTED&& strUrl==m_url)
         return;
-    std::cout << "connected!"<<m_status<<":"<<strUrl<<":"<<m_url<<"\r\n";
+    std::cout << "connected!"<<m_status.load()<<":"<<strUrl<<":"<<m_url<<"\r\n";
     
     if(m_status == CONNECTED)
     {
         this->stopPlay();
         std::this_thread::sleep_for(std::chrono::milliseconds(120));
     }
+    // A failed connection leaves the receive loop running. It has to end before playRtc() frees the
+    // player it reads from, and assigning m_playFutrue would otherwise wait for it forever.
+    m_isStop = true;
+    if (m_playFutrue.valid())
+        m_playFutrue.wait();
     m_status = CONNECTTING;
     m_url = strUrl;
     m_isStop = false;
@@ -192,12 +194,9 @@ free(buffer);
 
 return true;
 }
-std::vector<unsigned char>& WebRTCDecoder::getFrameData()
+std::vector<unsigned char> WebRTCDecoder::getFrameData()
 {
-    
-    if(m_status!=CONNECTED)
-            return m_frame_data;
-    std::lock_guard<std::mutex> guard(this->frame_mutex_); 
+    std::lock_guard<std::mutex> guard(this->m_frame_data_mutex);
     return m_frame_data;
 }
 void WebRTCDecoder::receiveFrame(){
@@ -209,12 +208,12 @@ void WebRTCDecoder::receiveFrame(){
     //std::cout << "receive"<< "\r\n";
     if (t_vb)
     {
-        this->frame_mutex_.lock();
+        // frame_mutex_ must not be taken here: startPlay() holds it while it waits for this loop to end.
         std::vector<unsigned char> frame_data;
         m_width = vb->m_width;//sync_buffer->width(sync_buffer->session);
         m_height = vb->m_height;//sync_buffer->height(sync_buffer->session);
         
-        if(m_width<=0)
+        if(m_width<=0 || m_height<=0)
         {
             return;
         }
@@ -226,12 +225,9 @@ void WebRTCDecoder::receiveFrame(){
         int quality = 90;  // JPEG 质量
     
         if (rgb_to_jpeg(rgbData.data(), m_width, m_height, quality, frame_data)) {
-            
-            m_frame_data = frame_data;
-            
+            std::lock_guard<std::mutex> guard(this->m_frame_data_mutex);
+            m_frame_data.swap(frame_data);
         }
-        this->frame_mutex_.unlock();
-        
     }
     
 }

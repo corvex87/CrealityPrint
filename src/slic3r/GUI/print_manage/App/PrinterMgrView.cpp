@@ -108,6 +108,31 @@ static nlohmann::json gcode_file_size_bytes(const std::string& file_path)
     return static_cast<std::uint64_t>(file_size);
 }
 
+// Writes body to tmp_path and moves it over target_path. Never throws; leaves no partial file.
+static bool save_downloaded_file(const fs::path& tmp_path, const fs::path& target_path, const std::string& body)
+{
+    boost::system::error_code ec;
+    try {
+        fs::fstream file(tmp_path, std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) {
+            BOOST_LOG_TRIVIAL(error) << "Saving downloaded file failed: cannot create the file";
+            return false;
+        }
+        file.write(body.data(), static_cast<std::streamsize>(body.size()));
+        file.close();
+        if (!file.fail()) {
+            fs::rename(tmp_path, target_path, ec);
+            if (!ec)
+                return true;
+        }
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << "Saving downloaded file failed: " << e.what();
+    }
+    BOOST_LOG_TRIVIAL(error) << "Saving downloaded file failed: " << (ec ? ec.message() : std::string("write error"));
+    fs::remove(tmp_path, ec);
+    return false;
+}
+
 static std::string normalize_device_mac(const std::string& mac)
 {
     std::string normalized;
@@ -395,9 +420,10 @@ PrinterMgrView::PrinterMgrView(wxWindow *parent)
     m_freshTimer = new wxTimer();
     m_freshTimer->SetOwner(this);
     m_freshTimer->Start(500);
+    // Bound to its own id: a catch-all binding would swallow m_cloud_mqtt_timer.
     Bind(wxEVT_TIMER, [this](wxTimerEvent&){
         this->Refresh();
-    });
+    }, m_freshTimer->GetId());
     #endif
     DM::AppMgr::Ins().Register(m_browser, "PrinterMgrView");
     DM::AppMgr::Ins().RegisterEvents(m_browser, std::vector<std::string>{DM::EVENT_SET_CURRENT_DEVICE, DM::EVENT_FORWARD_DEVICE_DETAIL});
@@ -488,6 +514,8 @@ PrinterMgrView::~PrinterMgrView()
     SetEvtHandlerEnabled(false);
     m_cloud_mqtt_timer.Stop();
     m_scanExit.store(true, std::memory_order_release);
+    if (_ctrl)
+        _ctrl->requestStop();
     if (m_browser) {
         m_browser->Unbind(wxEVT_WEBVIEW_ERROR, &PrinterMgrView::OnError, this);
         m_browser->Unbind(wxEVT_WEBVIEW_LOADED, &PrinterMgrView::OnLoaded, this);
@@ -758,9 +786,8 @@ void PrinterMgrView::sendAllProgressWithRateLimit()
     wxTheApp->CallAfter([this, strJS]() {
         try
         {
-            if (!m_browser->IsBusy()) {
-                run_script(strJS.ToStdString());
-            }
+            // No IsBusy() check: it can stay true after a sub-frame navigation.
+            run_script(strJS.ToStdString());
         }
         catch (...)
         {
@@ -1153,9 +1180,7 @@ void PrinterMgrView::OnScriptMessage(wxWebViewEvent& evt)
                                 notify_satisfaction_survey_multi_device_upload_result(ip, false);
                             try
                             {
-                                if (!m_browser->IsBusy()) {
-                                    run_script(strJS.ToStdString());
-                                }
+                                run_script(strJS.ToStdString());
                             }
                             catch (...)
                             {
@@ -1203,10 +1228,8 @@ void PrinterMgrView::OnScriptMessage(wxWebViewEvent& evt)
                         wxTheApp->CallAfter([this, strJS, ip]() {
                             try
                             {
-                                if (!m_browser->IsBusy()) {
-                                    run_script(strJS.ToStdString());
-                                    notify_satisfaction_survey_multi_device_upload_result(ip, true);
-                                }
+                                run_script(strJS.ToStdString());
+                                notify_satisfaction_survey_multi_device_upload_result(ip, true);
                             }
                             catch (...)
                             {
@@ -1524,16 +1547,22 @@ void PrinterMgrView::OnScriptMessage(wxWebViewEvent& evt)
             const std::string ip = j.value("ip", std::string());
             const bool secure_connection = j.value("secureConnection", false);
             const int wss_port = j.value("wssPort", 0);
-            Slic3r::create_thread([this, ip, secure_connection, wss_port] {
+            // One stop flag per run, so that closing the dialog cannot be undone by the next run.
+            if (_ctrl)
+                _ctrl->requestStop();
+            _ctrl = std::make_shared<DM::ThreadController>();
+            Slic3r::create_thread([this, ip, secure_connection, wss_port, ctrl = _ctrl] {
                 int result = DM::LANConnectCheck::checkLan(
-                    ip, secure_connection, wss_port, _ctrl);
+                    ip, secure_connection, wss_port, *ctrl);
+                if (ctrl->isStopRequested())
+                    return;
                 nlohmann::json commandJson;
                 nlohmann::json resultJson;
                 commandJson["command"] = "diagnosis_lan_connect_result";
                 resultJson["ip"] = ip;
                 resultJson["errorcode"] = result;
                 commandJson["data"] = resultJson;
-                wxString strJS = wxString::Format("window.handleStudioCmd('%s');", commandJson.dump());
+                wxString strJS = wxString::Format("window.handleStudioCmd('%s');", RemotePrint::Utils::url_encode(commandJson.dump(-1, ' ', true)));
                 wxGetApp().CallAfter([this, strJS] { run_script(strJS.ToStdString()); });
             });
         }
@@ -1543,8 +1572,8 @@ void PrinterMgrView::OnScriptMessage(wxWebViewEvent& evt)
         }
         else if (strCmd == "diagnosis_close_cmd")
         {
-            _ctrl.requestStop();
-            _ctrl.reset();
+            if (_ctrl)
+                _ctrl->requestStop();
         } 
         else if (strCmd == "test_exec_js_respone") 
         {
@@ -1769,6 +1798,16 @@ bool PrinterMgrView::Show(bool show)
 {
     bool result = wxPanel::Show(show);
 
+#ifdef __WXGTK__
+    // The periodic repaint is only needed while the panel can be seen.
+    if (m_freshTimer != nullptr) {
+        if (!show)
+            m_freshTimer->Stop();
+        else if (!m_freshTimer->IsRunning())
+            m_freshTimer->Start(500);
+    }
+#endif
+
     if (show && !m_plate_data_sent_on_show) {
         wxString strJS = wxString::Format("window.handleStudioCmd('%s');", get_plate_data_on_show());
         run_script(strJS.ToStdString());
@@ -1921,8 +1960,17 @@ void PrinterMgrView::startDeviceLogDownload(const nlohmann::json& request)
 void PrinterMgrView::down_files(const std::string& address, bool secureConnection, const std::vector<DownloadItem>& download_items, std::string savePath, std::string path_type )
 {
         boost::thread import_thread = Slic3r::create_thread([savePath, address, secureConnection, download_items, this] {
+            auto report_failure = [this] {
+                nlohmann::json commandJson;
+                commandJson["command"] = "update_download_progress";
+                commandJson["data"]    = -2;
+                wxString strJS = wxString::Format("window.handleStudioCmd('%s');", RemotePrint::Utils::url_encode(commandJson.dump()));
+                wxGetApp().CallAfter([this, strJS] { run_script(strJS.ToStdString()); });
+            };
             for (const auto& item : download_items)
             {
+                // An exception must not end the process, nor stop the remaining downloads.
+                try {
                 boost::filesystem::path target_path = savePath;
                 target_path = target_path / filterInvalidFileNameChars(item.name);
                 const std::string scheme = secureConnection ? "https" : "http";
@@ -1964,19 +2012,15 @@ void PrinterMgrView::down_files(const std::string& address, bool secureConnectio
                         wxString strJS = wxString::Format("window.handleStudioCmd('%s');", RemotePrint::Utils::url_encode(commandJson.dump()));
                         wxGetApp().CallAfter([this, strJS] { run_script(strJS.ToStdString()); });
                         return;
-                    }).on_complete([tmp_path, target_path](std::string body, unsigned http_status) {
-                        if(http_status!=200){
-                            return ;
-                        }
-                        fs::fstream file(tmp_path, std::ios::out | std::ios::binary | std::ios::trunc);
-                        file.write(body.c_str(), body.size());
-                        file.close();
-                        if(fs::exists(target_path)){
-                            fs::remove(target_path);
-                        }
-                        fs::rename(tmp_path, target_path);
+                    }).on_complete([tmp_path, target_path, report_failure](std::string body, unsigned http_status) {
+                        if (http_status != 200 || !save_downloaded_file(tmp_path, target_path, body))
+                            report_failure();
                     })
                     .perform_sync();
+                } catch (const std::exception& e) {
+                    BOOST_LOG_TRIVIAL(error) << "Device file download failed: " << e.what();
+                    report_failure();
+                }
             }
         });
     
@@ -2018,6 +2062,14 @@ void PrinterMgrView::down_file(std::string download_info, std::string filename, 
 
     boost::filesystem::path target_path = output_path;
     boost::thread import_thread = Slic3r::create_thread([extension, target_path, download_url, this] {
+        auto report_failure = [this] {
+            nlohmann::json commandJson;
+            commandJson["command"] = "update_download_progress";
+            commandJson["data"]    = -2;
+            wxString strJS = wxString::Format("window.handleStudioCmd('%s');", RemotePrint::Utils::url_encode(commandJson.dump()));
+            wxGetApp().CallAfter([this, strJS] { run_script(strJS.ToStdString()); });
+        };
+        try {
 
         fs::path tmp_path = target_path;
         tmp_path += wxSecretString::Format("%s", ".download");
@@ -2050,18 +2102,16 @@ void PrinterMgrView::down_file(std::string download_info, std::string filename, 
                     wxGetApp().CallAfter([this, strJS] { run_script(strJS.ToStdString()); });
                 return;
             })
-            .on_complete([tmp_path, target_path, extension](std::string body, unsigned http_status) {
-                if(http_status!=200){
-                    return ;
-                }
-                fs::fstream file(tmp_path, std::ios::out | std::ios::binary | std::ios::trunc);
-                file.write(body.c_str(), body.size());
-                file.close();
-
-                fs::rename(tmp_path, target_path);
+            .on_complete([tmp_path, target_path, report_failure](std::string body, unsigned http_status) {
+                if (http_status != 200 || !save_downloaded_file(tmp_path, target_path, body))
+                    report_failure();
             })
             .perform_sync();
 
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "Device file download failed: " << e.what();
+            report_failure();
+        }
         });
 
 }
@@ -2316,6 +2366,8 @@ void PrinterMgrView::scan_device(const std::string& request_id)
                     else
                     {
                         //if (vtIp.size() < 50)
+                        // A device may announce several service types.
+                        if (std::find(vtIp.begin(), vtIp.end(), item.machineIp) == vtIp.end())
                             vtIp.push_back(item.machineIp);
                     }
                 }

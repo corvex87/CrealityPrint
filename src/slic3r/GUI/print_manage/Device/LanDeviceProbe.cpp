@@ -114,6 +114,28 @@ ProbeError classify_request_error(const std::string& detail, unsigned http_statu
     return ProbeError::NetworkError;
 }
 
+// Http::on_error passes the curl result code in place of the HTTP status when the transfer itself failed.
+bool is_curl_code(unsigned status)
+{
+    return status > 0 && status < 100;
+}
+
+ProbeError classify_curl_code(unsigned code)
+{
+    switch (code) {
+    case 28: // CURLE_OPERATION_TIMEDOUT
+        return ProbeError::Timeout;
+    case 35: // CURLE_SSL_CONNECT_ERROR
+    case 51: // CURLE_PEER_FAILED_VERIFICATION before curl 7.62
+    case 58: // CURLE_SSL_CERTPROBLEM
+    case 60: // CURLE_PEER_FAILED_VERIFICATION
+    case 77: // CURLE_SSL_CACERT_BADFILE
+        return ProbeError::CertError;
+    default:
+        return ProbeError::NetworkError;
+    }
+}
+
 ProbeAttempt request_info(const std::string& address, ProbeSource source, const ProbeOptions& options,
                           bool bypass_proxy)
 {
@@ -163,7 +185,12 @@ ProbeAttempt request_info(const std::string& address, ProbeSource source, const 
         return cancelled_attempt(source);
 
     if (attempt.http_status != 200 || response_body.empty()) {
-        attempt.error = classify_request_error(response_error, attempt.http_status);
+        if (is_curl_code(attempt.http_status)) {
+            attempt.error = classify_curl_code(attempt.http_status);
+            attempt.http_status = 0;
+        } else {
+            attempt.error = classify_request_error(response_error, attempt.http_status);
+        }
         attempt.detail = response_error.empty() ? "request failed" : response_error;
         return attempt;
     }
