@@ -692,6 +692,13 @@ void Preset::save(DynamicPrintConfig* parent_config)
     }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " save config for: " << this->name << " and filament_id: " << filament_id << " and base_id: " << this->base_id;
 
+    // A failed first save leaves no preset file; an .info without its preset must not exist either.
+    boost::system::error_code ec;
+    if (! fs::exists(this->file, ec)) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " failed to save preset file: " << this->file;
+        return;
+    }
+
     fs::path idx_file(this->file);
     idx_file.replace_extension(".info");
     this->save_info(idx_file.string());
@@ -1339,6 +1346,19 @@ void PresetCollection::add_default_preset(const std::vector<std::string> &keys, 
     ++ m_num_default_presets;
 }
 
+// Rename a user file that cannot be loaded instead of deleting it, so its content can be recovered.
+static void set_aside_unreadable_file(const fs::path &path)
+{
+    boost::system::error_code ec;
+    if (! fs::exists(path, ec))
+        return;
+    fs::path aside = path;
+    aside += ".corrupt";
+    fs::rename(path, aside, ec);
+    if (ec)
+        BOOST_LOG_TRIVIAL(error) << "Cannot rename unreadable file " << path.string() << ": " << ec.message();
+}
+
 // Load all presets found in dir_path.
 // Throws an exception on error.
 void PresetCollection::load_presets(
@@ -1404,11 +1424,9 @@ void PresetCollection::load_presets(
                     if (!reason.empty()) {
                         if (DataMigration::preserves_user_presets(std::filesystem::u8path(data_dir()))) continue;
                     fs::path file_path(preset.file);
-                        if (fs::exists(file_path))
-                            fs::remove(file_path);
+                        set_aside_unreadable_file(file_path);
                         file_path.replace_extension(".info");
-                        if (fs::exists(file_path))
-                            fs::remove(file_path);
+                        set_aside_unreadable_file(file_path);
                         BOOST_LOG_TRIVIAL(error) << boost::format("parse config %1% failed")%preset.file;
                         ++m_errors;
                         continue;
@@ -1489,11 +1507,9 @@ void PresetCollection::load_presets(
                     BOOST_LOG_TRIVIAL(error) << boost::format("The user-config cannot be loaded: %1%. Reason: %2%")%preset.file %err.what();
                     if (DataMigration::preserves_user_presets(std::filesystem::u8path(data_dir()))) continue;
                     fs::path file_path(preset.file);
-                    if (fs::exists(file_path))
-                        fs::remove(file_path);
+                    set_aside_unreadable_file(file_path);
                     file_path.replace_extension(".info");
-                    if (fs::exists(file_path))
-                        fs::remove(file_path);
+                    set_aside_unreadable_file(file_path);
                     //throw Slic3r::RuntimeError(std::string("The selected preset cannot be loaded: ") + preset.file + "\n\tReason: " + err.what());
                 } catch (const std::runtime_error &err) {
                     ++m_errors;
@@ -1510,11 +1526,9 @@ void PresetCollection::load_presets(
                     BOOST_LOG_TRIVIAL(warning) << boost::format("Failed loading the user-config file: %1%. system cmd:%2%, ret=%3%")%preset.file %cmd %ret;
 #endif // _WIN32
                     fs::path file_path(preset.file);
-                    if (fs::exists(file_path))
-                        fs::remove(file_path);
+                    set_aside_unreadable_file(file_path);
                     file_path.replace_extension(".info");
-                    if (fs::exists(file_path))
-                        fs::remove(file_path);
+                    set_aside_unreadable_file(file_path);
                 }
                 presets_loaded.emplace_back(preset);
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load config successful and preset name is:" << preset.name;

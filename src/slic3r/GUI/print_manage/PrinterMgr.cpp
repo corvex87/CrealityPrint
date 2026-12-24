@@ -9,6 +9,7 @@
 #include "AppUtils.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cctype>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <boost/log/trivial.hpp>
 namespace pt = boost::property_tree;
 using json = nlohmann::json;
 
@@ -205,7 +207,9 @@ namespace DM {
         const boost::filesystem::path device_file =
             boost::filesystem::path(Slic3r::data_dir()) / "deviceInfo.json";
         boost::filesystem::path temporary_file = device_file;
-        temporary_file += ".reconcile.tmp";
+        // Unique per process and call: a second app instance may be saving at the same time.
+        static std::atomic<unsigned> counter{0};
+        temporary_file += "." + std::to_string(Slic3r::get_current_pid()) + "." + std::to_string(counter++) + ".tmp";
 
         auto remove_temporary_file = [&] {
             boost::system::error_code remove_error;
@@ -300,7 +304,13 @@ namespace DM {
             }
             catch (const std::exception& e)
             {
-                boost::filesystem::remove(device_file);
+                // Keep the unreadable file, it may be the only copy of the printer list.
+                boost::filesystem::path bad_file = device_file;
+                bad_file += ".bak";
+                boost::system::error_code ec;
+                boost::filesystem::rename(device_file, bad_file, ec);
+                BOOST_LOG_TRIVIAL(error) << "deviceInfo.json cannot be parsed: " << e.what()
+                                         << (ec ? ", renaming it failed: " + ec.message() : std::string(", kept as deviceInfo.json.bak"));
                 p->data = json::object();
             }
             if (p->data.contains("groups"))
@@ -411,12 +421,9 @@ namespace DM {
 
     void DeviceMgr::Save()
     {
-        boost::filesystem::path device_file = boost::filesystem::path(Slic3r::data_dir()) / "deviceInfo.json";
-
-        boost::nowide::ofstream c;
-        c.open(device_file.string(), std::ios::out | std::ios::trunc);
-        c << std::setw(4) << p->data << std::endl;
-
+        std::string error;
+        if (!save_device_data_checked(p->data, error))
+            BOOST_LOG_TRIVIAL(error) << "Saving deviceInfo.json failed: " << error;
     }
     void DeviceMgr::UpdateDevice(std::string mac, Data& data)
     {

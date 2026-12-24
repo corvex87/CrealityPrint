@@ -12293,26 +12293,32 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
                 if (m_process && !m_process->running()) {
                     // Valid results may still need loading; only slicing requires mapping.
                     const bool needs_processing = all_plates_stats_item->slice_state != IMToolbarItem::SliceState::SLICED;
-                    const auto plates = plate_list.get_nonempty_plate_list();
-                    const bool needs_slice = std::any_of(plates.begin(), plates.end(), [](const PartPlate* plate) {
-                        return !plate->is_slice_result_valid();
-                    });
-                    const bool grouping_confirmed = !needs_slice ||
-                        wxGetApp().plater()->sidebar().prepare_filament_nozzle_mapping_for_slice(true, true);
-                    if (grouping_confirmed) {
-                        for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
-                            m_sel_plate_toolbar.m_items[i]->selected = false;
-                        }
-                        all_plates_stats_item->selected = true;
+                    // Run after the frame: the update rebuilds this toolbar and switches the GL context.
+                    m_canvas->CallAfter([this, needs_processing]() {
+                        if (!m_process || m_process->running())
+                            return;
+                        const auto plates = wxGetApp().plater()->get_partplate_list().get_nonempty_plate_list();
+                        const bool needs_slice = std::any_of(plates.begin(), plates.end(), [](const PartPlate* plate) {
+                            return !plate->is_slice_result_valid();
+                        });
+                        const bool grouping_confirmed = !needs_slice ||
+                            wxGetApp().plater()->sidebar().prepare_filament_nozzle_mapping_for_slice(true, true);
+                        if (grouping_confirmed) {
+                            for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
+                                m_sel_plate_toolbar.m_items[i]->selected = false;
+                            }
+                            m_sel_plate_toolbar.m_all_plates_stats_item->selected = true;
 
-                        enable_select_plate_toolbar(false); //==>To: force update all plate thumbnails
-                        enable_select_plate_toolbar(true);
-                        if (needs_processing) {
-                            wxGetApp().plater()->set_need_update(true);
-                            if (wxGetApp().mainframe)
-                                wxGetApp().mainframe->slice_plate(MainFrame::eSliceAll);
+                            enable_select_plate_toolbar(false); //==>To: force update all plate thumbnails
+                            enable_select_plate_toolbar(true);
+                            if (needs_processing) {
+                                wxGetApp().plater()->set_need_update(true);
+                                if (wxGetApp().mainframe)
+                                    wxGetApp().mainframe->slice_plate(MainFrame::eSliceAll);
+                            }
+                            set_as_dirty();
                         }
-                    }
+                    });
                 }
             }
         }
@@ -12397,25 +12403,31 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
         }
         if (ImGui::Button("##invisible_button", button_size)) {
             if (m_process && !m_process->running()) {
-                // Selecting an unloaded but valid plate loads its existing G-code.
-                const PartPlate* target_plate = plate_list.get_plate(i);
-                const bool needs_slice = target_plate != nullptr && !target_plate->is_slice_result_valid();
-                const bool grouping_confirmed = !needs_slice ||
-                    wxGetApp().plater()->sidebar().prepare_filament_nozzle_mapping_for_slice(true, false, i);
-                if (grouping_confirmed) {
-                    all_plates_stats_item->selected = false;
-                    item->selected                  = true;
-                    // begin to slicing plate
-                    if (needs_slice) {
-                        enable_select_plate_toolbar(false); //==>To: force update all plate thumbnails
-                        enable_select_plate_toolbar(true);
-                        wxGetApp().plater()->set_need_update(true);
-                        wxGetApp().plater()->update(true, true);
+                // Run after the frame: the update deletes the toolbar items this loop iterates and switches the GL context.
+                m_canvas->CallAfter([this, i]() {
+                    if (!m_process || m_process->running())
+                        return;
+                    // Selecting an unloaded but valid plate loads its existing G-code.
+                    const PartPlate* target_plate = wxGetApp().plater()->get_partplate_list().get_plate(i);
+                    const bool needs_slice = target_plate != nullptr && !target_plate->is_slice_result_valid();
+                    const bool grouping_confirmed = !needs_slice ||
+                        wxGetApp().plater()->sidebar().prepare_filament_nozzle_mapping_for_slice(true, false, i);
+                    if (grouping_confirmed) {
+                        m_sel_plate_toolbar.m_all_plates_stats_item->selected = false;
+                        if (i < m_sel_plate_toolbar.m_items.size())
+                            m_sel_plate_toolbar.m_items[i]->selected = true;
+                        // begin to slicing plate
+                        if (needs_slice) {
+                            enable_select_plate_toolbar(false); //==>To: force update all plate thumbnails
+                            enable_select_plate_toolbar(true);
+                            wxGetApp().plater()->set_need_update(true);
+                            wxGetApp().plater()->update(true, true);
+                        }
+                        wxCommandEvent* evt = new wxCommandEvent(EVT_GLTOOLBAR_SELECT_SLICED_PLATE);
+                        evt->SetInt(i);
+                        wxQueueEvent(wxGetApp().plater(), evt);
                     }
-                    wxCommandEvent* evt = new wxCommandEvent(EVT_GLTOOLBAR_SELECT_SLICED_PLATE);
-                    evt->SetInt(i);
-                    wxQueueEvent(wxGetApp().plater(), evt);
-                }
+                });
             }
         }
         ImGui::PopStyleColor(4);

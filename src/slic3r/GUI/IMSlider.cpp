@@ -7,6 +7,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #endif
 #include <imgui/imgui_internal.h>
+#include "imgui/imgui_stdlib.h" // using std::string for inputs
 #include "../Config/DispConfig.h"
 
 namespace Slic3r {
@@ -1663,18 +1664,18 @@ void IMSlider::render_input_custom_gcode(std::string custom_gcode)
         if (set_focus && !ImGui::IsAnyItemActive() && !ImGui::IsMouseClicked(0)) {
             wxGetApp().plater()->get_current_canvas3D()->force_set_focus();
             ImGui::SetKeyboardFocusHere(0);
-            strcpy(m_custom_gcode, custom_gcode.c_str());
+            m_custom_gcode = custom_gcode;
         }
         const int text_height = 6;
 
-        ImGui::InputTextMultiline("##text", m_custom_gcode, sizeof(m_custom_gcode), ImVec2(-1, ImGui::GetTextLineHeight() * text_height));
+        ImGui::InputTextMultiline("##text", &m_custom_gcode, ImVec2(-1, ImGui::GetTextLineHeight() * text_height));
 
         ImGui::NewLine();
         ImGui::SameLine(ImGui::GetStyle().WindowPadding.x * 14);
         imgui.push_confirm_button_style();
 
         bool disable_button = false;
-        if (strlen(m_custom_gcode) == 0)
+        if (m_custom_gcode.empty())
             disable_button = true;
         if (disable_button) {
             ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);

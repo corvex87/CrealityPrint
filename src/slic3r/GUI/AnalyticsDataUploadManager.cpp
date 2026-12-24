@@ -2127,8 +2127,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
     try {
         switch (type) {
         case ParamType::Float: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing Float: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             const ConfigOption* raw_opt = config.option(config_key);
             if (const auto* opt = dynamic_cast<const ConfigOptionFloat*>(raw_opt)) {
                 output[output_key] = std::to_string(opt->value);
@@ -2141,8 +2139,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::FloatFirst: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing FloatFirst: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             const auto* opt = dynamic_cast<const ConfigOptionVector<double>*>(config.option(config_key));
             if (opt && !opt->values.empty() && std::isfinite(opt->values.front())) {
                 output[output_key] = std::to_string(opt->values.front());
@@ -2150,8 +2146,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::Int: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing Int: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionInt>(config_key);
             if (opt) {
                 output[output_key] = std::to_string(opt->value);
@@ -2159,8 +2153,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::IntFirst: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing IntFirst: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionInts>(config_key);
             if (opt && !opt->values.empty()) {
                 output[output_key] = std::to_string(opt->values[0]);
@@ -2175,8 +2167,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::Bool: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing Bool: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             const ConfigOption* raw_opt = config.option(config_key);
             if (const auto* opt = dynamic_cast<const ConfigOptionBool*>(raw_opt)) {
                 output[output_key] = opt->value ? "true" : "false";
@@ -2190,8 +2180,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::BoolFirst: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing BoolFirst: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             const auto* opt = dynamic_cast<const ConfigOptionVector<unsigned char>*>(config.option(config_key));
             if (opt && !opt->values.empty() && opt->values.front() <= 1) {
                 output[output_key] = opt->values.front() ? "true" : "false";
@@ -2199,8 +2187,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::String: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing String: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionString>(config_key);
             if (opt) {
                 output[output_key] = opt->value;
@@ -2208,8 +2194,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::StringFirst: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing StringFirst: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionStrings>(config_key);
             if (opt && !opt->values.empty()) {
                 output[output_key] = opt->values[0];
@@ -2217,8 +2201,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::StringMulti: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing StringMulti: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionStrings>(config_key);
             if (opt && !opt->values.empty()) {
                 std::string value;
@@ -2231,8 +2213,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::Percent: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing Percent: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionPercent>(config_key);
             if (opt) {
                 output[output_key] = std::to_string(opt->value);
@@ -2240,8 +2220,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::PercentFirst: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing PercentFirst: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             auto* opt = config.option<ConfigOptionPercents>(config_key);
             if (opt && !opt->values.empty()) {
                 output[output_key] = std::to_string(opt->values[0]);
@@ -2249,8 +2227,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::FloatOrPercent: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing FloatOrPercent: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             const ConfigOption* raw_opt = config.option(config_key);
             if (const auto* opt = dynamic_cast<const ConfigOptionFloatOrPercent*>(raw_opt)) {
                 output[output_key] = std::to_string(opt->get_abs_value(0));
@@ -2261,8 +2237,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::FloatOrPercentFirst: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing FloatOrPercentFirst: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             const auto* opt = dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(config.option(config_key));
             if (opt && !opt->values.empty() && std::isfinite(opt->values.front().value)) {
                 // 直接取 value（percent=true 时 value 本身也应该是可用的绝对值）
@@ -2271,8 +2245,6 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
             break;
         }
         case ParamType::Enum: {
-            BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Processing Enum: " << config_key << " -> " << output_key;
-            boost::log::core::get()->flush();
             // 尝试多种方式获取枚举值
             auto* opt = config.option<ConfigOptionInt>(config_key);
             if (opt) {
@@ -2283,11 +2255,11 @@ void AnalyticsDataUploadManager::ProjectModificationTracker::add_param(const Dyn
                     int value = config.opt_int(config_key);
                     output[output_key] = std::to_string(value);
                 } catch (...) {
-                    BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Enum field failed to read: " << config_key << " -> " << output_key;
+                    BOOST_LOG_TRIVIAL(debug) << "[ParamDebug] Enum field failed to read: " << config_key << " -> " << output_key;
                 }
             } else {
                 // DEBUG: 记录获取失败的枚举字段
-                BOOST_LOG_TRIVIAL(warning) << "[ParamDebug] Enum field missing: " << config_key << " -> " << output_key;
+                BOOST_LOG_TRIVIAL(debug) << "[ParamDebug] Enum field missing: " << config_key << " -> " << output_key;
             }
             break;
         }

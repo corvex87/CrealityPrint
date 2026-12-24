@@ -245,7 +245,7 @@ private:
 
     std::vector<double> m_alternate_values;
 
-    char m_custom_gcode[1024] = { 0 }; //menu
+    std::string m_custom_gcode; //menu
     char m_layer_number[64] = { 0 }; //menu
 
     bool  m_is_animating = false;

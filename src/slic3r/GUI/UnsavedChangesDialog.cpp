@@ -833,8 +833,17 @@ inline int UnsavedChangesDialog::ShowModal()
     auto choise     = wxGetApp().app_config->get(choise_key);
     long result = 0;
     if ((m_buttons & REMEMBER_CHOISE) && !choise.empty() && wxString(choise).ToLong(&result) && (1 << result) & (m_buttons | DONT_SAVE)) {
-        m_exit_action = Action(result);
-        return 0;
+        if (Action(result) != Action::Save) {
+            m_exit_action = Action(result);
+            return 0;
+        }
+        // The caller saves what get_names_and_types() lists, and only save() fills that list.
+        // Show the dialog if saving is not offered here or the user cancelled naming a preset.
+        if ((m_buttons & ActionButtons::SAVE) && save(nullptr, true)) {
+            m_exit_action = Action::Save;
+            return 0;
+        }
+        m_exit_action = Action::Undef;
     }
 #if AUTOMATION_TOOL
 

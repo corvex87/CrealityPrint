@@ -170,6 +170,10 @@ struct DnsQuestion
 			return boost::none;
 		}
 
+		if (offset + 4 > buffer.size()) {
+			return boost::none;
+		}
+
 		DnsQuestion res;
 		res.name = std::move(*qname);
 		const uint16_t *data_16 = reinterpret_cast<const uint16_t*>(buffer.data() + offset);
@@ -245,6 +249,7 @@ struct DnsRR_A
 			DnsRR_A res;
 			const uint32_t ip = endian::big_to_native(*reinterpret_cast<const uint32_t*>(rr.data.data()));
 			res.ip = asio::ip::address_v4(ip);
+			res.name = rr.name;
 			result = std::move(res);
 		}
 	}
@@ -264,6 +269,7 @@ struct DnsRR_AAAA
 			std::array<unsigned char, 16> ip;
 			std::copy_n(rr.data.begin(), 16, ip.begin());
 			res.ip = asio::ip::address_v6(ip);
+			res.name = rr.name;
 			result = std::move(res);
 		}
 	}
@@ -441,11 +447,9 @@ private:
 		switch (rr.type) {
 		case DnsRR_A::TAG:
 			DnsRR_A::decode(this->rr_a, rr);
-			this->rr_a->name = rr.name;
 			break;
 		case DnsRR_AAAA::TAG:
 			DnsRR_AAAA::decode(this->rr_aaaa, rr);
-			this->rr_aaaa->name = rr.name;
 			break;
 		case DnsRR_SRV::TAG: {
 			auto srv = DnsRR_SRV::decode(buffer, rr, dataoffset);
@@ -869,7 +873,8 @@ void Bonjour::priv::lookup_perform()
 
 	std::shared_ptr< boost::asio::io_service > io_service(new boost::asio::io_service);
 
-	std::vector<LookupSocket*> sockets;
+	// Declared after io_service, so the sockets are closed before it is destroyed.
+	std::vector<std::unique_ptr<LookupSocket>> sockets;
 
 	// resolve intefaces - from PR#6646
 	std::vector<boost::asio::ip::address> interfaces;
@@ -915,7 +920,7 @@ void Bonjour::priv::lookup_perform()
 	
 	try {
 		// send first queries
-		for (auto * socket : sockets)
+		for (auto &socket : sockets)
 			socket->send();
 
 		// timer settings
@@ -935,7 +940,7 @@ void Bonjour::priv::lookup_perform()
 				timer.expires_from_now(boost::posix_time::seconds(timeout));
 				timer.async_wait(timer_handler);
 				// trigger another round of queries
-				for (auto * socket : sockets)
+				for (auto &socket : sockets)
 					socket->send();
 			}
 		};
@@ -963,7 +968,8 @@ void Bonjour::priv::resolve_perform()
 	};
 
 	std::shared_ptr< boost::asio::io_service > io_service(new boost::asio::io_service);
-	std::vector<ResolveSocket*> sockets;
+	// Declared after io_service, so the sockets are closed before it is destroyed.
+	std::vector<std::unique_ptr<ResolveSocket>> sockets;
 
 	// resolve interfaces - from PR#6646
 	std::vector<boost::asio::ip::address> interfaces;
@@ -1008,7 +1014,7 @@ void Bonjour::priv::resolve_perform()
 
 	try {
 		// send first queries
-		for (auto * socket : sockets)
+		for (auto &socket : sockets)
 			socket->send();
 
 		// timer settings
@@ -1029,7 +1035,7 @@ void Bonjour::priv::resolve_perform()
 				timer.expires_from_now(boost::posix_time::seconds(timeout));
 				timer.async_wait(timer_handler);
 				// trigger another round of queries
-				for (auto * socket : sockets)
+				for (auto &socket : sockets)
 					socket->send();
 			}
 		};

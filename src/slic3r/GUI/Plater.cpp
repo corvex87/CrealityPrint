@@ -6657,6 +6657,7 @@ struct Plater::priv
     void undo();
     void redo();
     void undo_redo_to(size_t time_to_load);
+    bool undo_redo_blocked_by_job();
 
     // BBS: backup
     bool up_to_date(bool saved, bool backup);
@@ -13822,11 +13823,11 @@ void Plater::priv::cache_slice_info_for_current_plate()
         filament_info.dump()
     );
 
-    // 【调试日志】打印完整的 slice_param（WARNING级别，方便对比测试）
-    BOOST_LOG_TRIVIAL(warning) << "[SliceInfo-Debug] ========== Plate " << plate_idx << " ==========";
-    BOOST_LOG_TRIVIAL(warning) << "[SliceInfo-Debug] printer_info: " << printer_info.dump(2);
-    BOOST_LOG_TRIVIAL(warning) << "[SliceInfo-Debug] slice_param (full): " << slice_param.dump(2);
-    BOOST_LOG_TRIVIAL(warning) << "[SliceInfo-Debug] objects count: " << objects.size();
+    // 【调试日志】打印完整的 slice_param（DEBUG级别，方便对比测试）
+    BOOST_LOG_TRIVIAL(debug) << "[SliceInfo-Debug] ========== Plate " << plate_idx << " ==========";
+    BOOST_LOG_TRIVIAL(debug) << "[SliceInfo-Debug] printer_info: " << printer_info.dump(2);
+    BOOST_LOG_TRIVIAL(debug) << "[SliceInfo-Debug] slice_param (full): " << slice_param.dump(2);
+    BOOST_LOG_TRIVIAL(debug) << "[SliceInfo-Debug] objects count: " << objects.size();
     
     // 打印 objects 摘要
     if (!objects.empty()) {
@@ -13835,10 +13836,10 @@ void Plater::priv::cache_slice_info_for_current_plate()
             if (it.value().contains("parts")) {
                 summary += " | parts count=" + std::to_string(it.value()["parts"].size());
             }
-            BOOST_LOG_TRIVIAL(warning) << summary;
+            BOOST_LOG_TRIVIAL(debug) << summary;
         }
     }
-    BOOST_LOG_TRIVIAL(warning) << "[SliceInfo-Debug] =========================================";
+    BOOST_LOG_TRIVIAL(debug) << "[SliceInfo-Debug] =========================================";
 }
 
 void Plater::priv::on_slicing_began()
@@ -16588,8 +16589,22 @@ void Plater::priv::take_snapshot(const std::string& snapshot_name, const UndoRed
                             << log_memory_info();
 }
 
+// A running UI job (arrange, orient, ...) keeps pointers into the model that undo/redo would replace.
+bool Plater::priv::undo_redo_blocked_by_job()
+{
+    if (m_worker.is_idle())
+        return false;
+    notification_manager->push_notification(NotificationType::CustomNotification,
+                                            NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                            _u8L("Cannot undo or redo while an operation is running. Stop the operation, or wait "
+                                                 "for it to finish and then retry."));
+    return true;
+}
+
 void Plater::priv::undo()
 {
+    if (this->undo_redo_blocked_by_job())
+        return;
     const std::vector<UndoRedo::Snapshot>& snapshots  = this->undo_redo_stack().snapshots();
     // Guard against empty stacks. After destructive operations such as
     // "Decompose Color" the stack may be cleared, and dereferencing
@@ -16622,6 +16637,8 @@ void Plater::priv::undo()
 
 void Plater::priv::redo()
 {
+    if (this->undo_redo_blocked_by_job())
+        return;
     const std::vector<UndoRedo::Snapshot>& snapshots  = this->undo_redo_stack().snapshots();
     // Guard against empty stacks (e.g. after Decompose Color cleared history).
     if (snapshots.empty())
@@ -24459,6 +24476,8 @@ void Plater::undo_to(int selection)
         return;
     }
 
+    if (p->undo_redo_blocked_by_job())
+        return;
     const int idx = p->get_active_snapshot_index() - selection - 1;
     p->undo_redo_to(p->undo_redo_stack().snapshots()[idx].timestamp);
 }
@@ -24469,6 +24488,8 @@ void Plater::redo_to(int selection)
         return;
     }
 
+    if (p->undo_redo_blocked_by_job())
+        return;
     const int idx = p->get_active_snapshot_index() + selection + 1;
     p->undo_redo_to(p->undo_redo_stack().snapshots()[idx].timestamp);
 }
@@ -25990,7 +26011,7 @@ int Plater::select_plate_by_hover_id(int hover_id, bool right_click, bool isModi
         // set the plate type
         ret = select_plate(plate_index);
         if (!ret) {
-            static PlateNameEditDialog dlg(this, wxID_ANY, _L("Edit Plate Name"));
+            PlateNameEditDialog dlg(this, wxID_ANY, _L("Edit Plate Name"));
             PartPlate*                 curr_plate = p->partplate_list.get_curr_plate();
 
             wxString curr_plate_name = from_u8(curr_plate->get_plate_name());
@@ -26359,8 +26380,8 @@ bool Plater::can_copy_to_clipboard() const
     return true;
 }
 
-bool Plater::can_undo() const { return IsShown() && p->is_view3D_shown() && p->undo_redo_stack().has_undo_snapshot(); }
-bool Plater::can_redo() const { return IsShown() && p->is_view3D_shown() && p->undo_redo_stack().has_redo_snapshot(); }
+bool Plater::can_undo() const { return IsShown() && p->is_view3D_shown() && p->m_worker.is_idle() && p->undo_redo_stack().has_undo_snapshot(); }
+bool Plater::can_redo() const { return IsShown() && p->is_view3D_shown() && p->m_worker.is_idle() && p->undo_redo_stack().has_redo_snapshot(); }
 bool Plater::can_reload_from_disk() const { return p->can_reload_from_disk(); }
 // BBS
 bool Plater::can_fillcolor() const { return p->can_fillcolor(); }

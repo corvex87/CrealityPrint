@@ -4818,11 +4818,11 @@ void TabPrintModel::set_model_config_entries(ModelConfigEntries object_configs)
     ParameterSwitchTrace trace("Tab.model_config", this);
     trace.note("STATE", " objects=", object_configs.size(), " type=", int(m_type));
     m_object_configs = std::move(object_configs);
-    BOOST_LOG_TRIVIAL(warning) << "[TabPrintModel::set_model_config] this=" << this << ", type=" << (int)m_type
+    BOOST_LOG_TRIVIAL(trace) << "[TabPrintModel::set_model_config] this=" << this << ", type=" << (int)m_type
                               << ", objects=" << m_object_configs.size();
     if (!m_object_configs.empty()) {
         auto it = m_object_configs.begin();
-        BOOST_LOG_TRIVIAL(warning) << "[TabPrintModel::set_model_config] first obj=" << it->first << ", cfg_ptr=" << it->second;
+        BOOST_LOG_TRIVIAL(trace) << "[TabPrintModel::set_model_config] first obj=" << it->first << ", cfg_ptr=" << it->second;
     }
     trace.note("COPY_BEGIN");
     m_prints.get_selected_preset().config.apply(*m_parent_tab->m_config);
@@ -5024,14 +5024,14 @@ void TabPrintModel::update_model_config()
 void TabPrintModel::reset_model_config()
 {
     if (m_object_configs.empty()) return;
-    BOOST_LOG_TRIVIAL(warning) << "[TabPrintModel::reset_model_config] this=" << this << ", objects=" << m_object_configs.size();
+    BOOST_LOG_TRIVIAL(trace) << "[TabPrintModel::reset_model_config] this=" << this << ", objects=" << m_object_configs.size();
     wxGetApp().plater()->take_snapshot(std::string("Reset Options"));
     for (auto config : m_object_configs) {
         auto rmkeys = intersect(m_keys, config.second->keys());
         for (auto& k : rmkeys) {
             config.second->erase(k);
         }
-        BOOST_LOG_TRIVIAL(warning) << "[TabPrintModel::reset_model_config] erased keys for obj=" << config.first << ", cfg_ptr=" << config.second;
+        BOOST_LOG_TRIVIAL(trace) << "[TabPrintModel::reset_model_config] erased keys for obj=" << config.first << ", cfg_ptr=" << config.second;
         notify_config_changed(config.first, config.second);
     }
     update_model_config();
@@ -9103,6 +9103,9 @@ bool Tab::tree_sel_change_delayed(wxCommandEvent& event)
     //BBS: GUI refactor
     Page* page = nullptr;
     const auto sel_item = m_tabctrl->GetSelection();
+    // unselect_tree_item() clears the selection on purpose, there is no page to show then.
+    if (sel_item < 0)
+        return false;
     // BBS: bold selection
     //OutputDebugStringA("tree_sel_change_delayed ");
     //OutputDebugStringA(m_title.c_str());

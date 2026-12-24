@@ -5,11 +5,16 @@
 #include "Preset.hpp"
 
 #include <assert.h>
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <iomanip>
 #include <list>
 #include <regex>
+#include <sstream>
+#include <system_error>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/erase.hpp>
@@ -17,10 +22,12 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/config.hpp>
+#include <boost/filesystem.hpp>
 #include <boost/foreach.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/cenv.hpp>
+#include <boost/nowide/cstdio.hpp>
 #include <boost/nowide/iostream.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/property_tree/ini_parser.hpp>
@@ -1678,6 +1685,79 @@ ConfigSubstitutions ConfigBase::load_from_gcode_file(const std::string &file, Fo
     return std::move(substitutions_ctxt.substitutions);
 }
 
+// Write the whole file and report the first error. "opened" tells a failed open from a failed write.
+static std::error_code write_whole_file(const std::string &path, const std::string &content, bool &opened)
+{
+    errno = 0;
+    FILE *file = boost::nowide::fopen(path.c_str(), "w");
+    opened = file != nullptr;
+    if (! opened)
+        return std::make_error_code(errno != 0 ? static_cast<std::errc>(errno) : std::errc::io_error);
+    bool ok = std::fwrite(content.data(), 1, content.size(), file) == content.size();
+    ok = ok && std::fflush(file) == 0;
+    int err = ok ? 0 : errno;
+    if (std::fclose(file) != 0 && ok) {
+        ok = false;
+        err = errno;
+    }
+    if (ok)
+        return {};
+    return std::make_error_code(err != 0 ? static_cast<std::errc>(err) : std::errc::io_error);
+}
+
+// Write a temporary file beside the target and rename it over the target, so that a crash or a full
+// disk leaves the previous file intact. Simplified from OrcaSlicer's write_file_atomically().
+static std::error_code replace_file_atomically(const std::string &path, const std::string &content)
+{
+    namespace fs = boost::filesystem;
+    bool opened = false;
+    boost::system::error_code bec;
+    const fs::file_status target = fs::symlink_status(path, bec);
+    const bool target_exists = ! bec && fs::exists(target);
+    if (target_exists && fs::is_symlink(target)) {
+        // Keep the link and replace the file it points to.
+        const fs::path resolved = fs::canonical(path, bec);
+        if (! bec && fs::is_regular_file(resolved, bec))
+            return replace_file_atomically(resolved.string(), content);
+    }
+    if (target_exists && ! fs::is_regular_file(target))
+        return write_whole_file(path, content, opened);
+
+    static std::atomic<unsigned> counter{0};
+    const std::string tmp_path = path + "." + std::to_string(get_current_pid()) + "." + std::to_string(counter++) + ".tmp";
+    if (const std::error_code ec = write_whole_file(tmp_path, content, opened)) {
+        if (opened) {
+            boost::nowide::remove(tmp_path.c_str());
+            return ec;
+        }
+        // Writing in place would truncate the target on a full disk.
+        if (ec == std::errc::no_space_on_device)
+            return ec;
+#ifdef EDQUOT
+        if (ec.value() == EDQUOT)
+            return ec;
+#endif
+        // No temporary can be created here (directory not writable, name too long): write in place.
+        return write_whole_file(path, content, opened);
+    }
+#ifdef _WIN32
+    const std::error_code rename_error = rename_file(tmp_path, path);
+#else
+    if (target_exists)
+        fs::permissions(tmp_path, target.permissions(), bec);
+    // Not rename_file(): it removes the target first.
+    std::error_code rename_error;
+    if (boost::nowide::rename(tmp_path.c_str(), path.c_str()) != 0)
+        rename_error = std::make_error_code(static_cast<std::errc>(errno));
+#endif
+    if (rename_error) {
+        boost::nowide::remove(tmp_path.c_str());
+        BOOST_LOG_TRIVIAL(warning) << "Cannot replace " << path << " (" << rename_error.message() << "), writing in place";
+        return write_whole_file(path, content, opened);
+    }
+    return {};
+}
+
 //BBS: add json support
 void ConfigBase::save_to_json(const std::string& file,
                               const std::string& name,
@@ -1725,10 +1805,13 @@ void ConfigBase::save_to_json(const std::string& file,
         }
     }
 
-    boost::nowide::ofstream c;
-    c.open(file, std::ios::out | std::ios::trunc);
-    c << std::setw(4) << j << std::endl;
-    c.close();
+    // Serialize first: if that throws (invalid UTF-8), the existing file stays untouched.
+    std::ostringstream ss;
+    ss << std::setw(4) << j << std::endl;
+    if (const std::error_code ec = replace_file_atomically(file, ss.str())) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": failed to save config to %1%: %2%") % file % ec.message();
+        return;
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" <<__LINE__ << boost::format(", saved config to %1%\n")%file;
 }
