@@ -6052,6 +6052,16 @@ wxSize GUI_App::get_min_size_ex(wxWindow* display_win) const
     // be careful when setting "105 * m_em_unit", in some screen size when toggle the maximize button, could possibly hide the maximize and close button
     wxSize min_size(106 * m_em_unit, 60 * m_em_unit);
 
+#ifdef __WXGTK__
+    // The size above is 1272x720 with the default Ubuntu font, i.e. a whole 1280x800 (1920x1200 at 150%) laptop
+    // screen: the window can't be made smaller there, and GNOME (Mutter) refuses to maximize a window whose minimum
+    // exceeds the work area, or to tile it if it is wider than half of it. Use OrcaSlicer's minimum and
+    // keep it inside the work area. On Wayland GetClientArea() is the whole monitor, panels included.
+    const int display_idx = display_win ? wxDisplay::GetFromWindow(display_win) : wxNOT_FOUND;
+    min_size = wxSize(76 * m_em_unit, 49 * m_em_unit);
+    min_size.DecTo(wxDisplay(display_idx == wxNOT_FOUND ? 0u : unsigned(display_idx)).GetClientArea().GetSize() * 4 / 5);
+#endif
+
     //const wxDisplay display = wxDisplay(display_win);
     //wxRect display_rect = display.GetGeometry();  // for example: 1920 * 1080
     //display_rect.width *= 0.75;
@@ -6409,12 +6419,12 @@ void GUI_App::persist_window_geometry(wxTopLevelWindow *window, bool default_max
     const std::string name = into_u8(window->GetName());
 
     window->Bind(wxEVT_CLOSE_WINDOW, [=](wxCloseEvent &event) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< ": received wxEVT_CLOSE_WINDOW, trigger save for window_mainframe";
-        window_pos_save(window, "mainframe");
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< ": received wxEVT_CLOSE_WINDOW, trigger save for window_" << name;
+        window_pos_save(window, name);
         event.Skip();
     });
 
-    if (window_pos_restore(window, "mainframe", default_maximized)) {
+    if (window_pos_restore(window, name, default_maximized)) {
         on_window_geometry(window, [=]() {
             window_pos_sanitize(window);
         });
@@ -14478,15 +14488,48 @@ bool GUI_App::window_pos_restore(wxTopLevelWindow* window, const std::string &na
         return true;
     }
 
-    const wxRect& rect = metrics->get_rect();
-    window->SetPosition(rect.GetPosition());
+    wxRect     rect      = metrics->get_rect();
+    const bool maximized = metrics->get_maximized();
+#ifdef __WXGTK__
+    // The rect saved for a maximized window is the maximized one. On Wayland GTK keeps a size set here as the one
+    // to return to on Restore Down, which then changes nothing. (On X11 Mutter shrinks such a size itself.)
+    if (maximized && is_running_on_wayland()) {
+        const int    display_idx = wxDisplay::GetFromPoint(rect.GetPosition() + rect.GetSize() / 2);
+        const wxRect area        = wxDisplay(display_idx == wxNOT_FOUND ? 0u : unsigned(display_idx)).GetClientArea();
+        if (rect.width >= area.width * 9 / 10 && rect.height >= area.height * 9 / 10)
+            rect = wxRect(area.x + area.width / 10, area.y + area.height / 10, area.width * 4 / 5, area.height * 4 / 5);
+    }
+    // On Wayland, SetPosition() is a no-op for top-level windows.
+    if (!is_running_on_wayland())
+#endif
+        window->SetPosition(rect.GetPosition());
     window->SetSize(rect.GetSize());
-    window->Maximize(metrics->get_maximized());
+    window->Maximize(maximized);
     return true;
 }
 
 void GUI_App::window_pos_sanitize(wxTopLevelWindow* window)
 {
+#ifdef __WXGTK__
+    // The window manager owns the geometry of a maximized or fullscreen window. On X11 moving or resizing it
+    // is read as a fullscreen request by Mutter based WMs (OrcaSlicer #17191), on Wayland the size
+    // would replace the one Restore Down returns to.
+    if (window->IsMaximized() || window->IsFullScreen())
+        return;
+    if (is_running_on_wayland()) {
+        // The window position is unknown (always 0,0) here, so it can't be intersected with the display
+        // rect, which has an origin of its own. Only make sure that the window is not bigger than the display.
+        const int idx = wxDisplay::GetFromWindow(window);
+        if (idx != wxNOT_FOUND) {
+            wxSize size = window->GetSize();
+            size.DecTo(wxDisplay(unsigned(idx)).GetClientArea().GetSize());
+            if (size != window->GetSize())
+                window->SetSize(size);
+        }
+        return;
+    }
+#endif
+
     /*unsigned*/int display_idx = wxDisplay::GetFromWindow(window);
     wxRect display;
     if (display_idx == wxNOT_FOUND) {

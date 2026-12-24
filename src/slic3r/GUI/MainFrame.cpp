@@ -570,7 +570,16 @@ MainFrame::MainFrame()
     SetSize(min_size/*wxSize(760, 490)*/);
 #else
     SetMinSize(min_size);
+#ifdef __WXGTK__
+    // The minimum is small on GTK (see get_min_size_ex()), don't use it as the initial size.
+    const int display_idx = wxDisplay::GetFromWindow(this);
+    wxSize    initial_size(106 * wxGetApp().em_unit(), 60 * wxGetApp().em_unit());
+    initial_size.DecTo(wxDisplay(display_idx == wxNOT_FOUND ? 0u : unsigned(display_idx)).GetClientArea().GetSize() * 9 / 10);
+    initial_size.IncTo(min_size);
+    SetSize(initial_size);
+#else
     SetSize(min_size);
+#endif
 
 	//on some screen size(1920 * 1080), when minimize the frame, the closeBtn and Maximize button would be hidden if use GetMinSize()
     //SetSize(wxSize(FromDIP(1050), FromDIP(700)));
@@ -2826,7 +2835,12 @@ wxSize MainFrame::GetMinimumWindowSize() const
     const int display_index = wxDisplay::GetFromWindow(this);
     const int work_width = display_index == wxNOT_FOUND
         ? minimum.x : wxDisplay(display_index).GetClientArea().GetWidth();
+#ifdef __WXGTK__
+    // Use the overflow layout's minimum unless the compact one fits a half-tiled window.
+    const int toolbar_width = m_topbar->GetMinimumToolbarWidth(std::max(0, work_width / 2 - border_width));
+#else
     const int toolbar_width = m_topbar->GetMinimumToolbarWidth(std::max(0, work_width - border_width));
+#endif
     minimum.x = std::max(std::min(minimum.x, work_width), toolbar_width + border_width);
     return minimum;
 }
@@ -2842,12 +2856,14 @@ void MainFrame::UpdateMinimumWindowSize()
     if (GetMinSize() != minimum)
         SetMinSize(minimum);
 #endif
+#ifndef __WXGTK__ // GTK applies the new size hints itself; a SetSize() here fights interactive moves and tiling.
     if (!IsMaximized() && !IsIconized()) {
         const wxSize current = GetSize();
         const wxSize adjusted(std::max(current.x, minimum.x), std::max(current.y, minimum.y));
         if (adjusted != current)
             SetSize(adjusted);
     }
+#endif
 }
 
 void MainFrame::on_dpi_changed(const wxRect& suggested_rect)

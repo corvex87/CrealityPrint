@@ -185,9 +185,11 @@ static void draw_gnome_window_control(wxDC& dc, wxWindow* wnd, const wxRect& rec
 #endif
 
 #ifdef __WXGTK__
-static bool begin_wayland_frame_move(wxFrame* frame, wxMouseEvent& event)
+// Hands the drag over to the window manager (Wayland: xdg_toplevel.move, X11: _NET_WM_MOVERESIZE), which also
+// handles dragging a maximized window, edge tiling and moves between monitors.
+static bool begin_frame_move(wxFrame* frame)
 {
-    if (!topbar_is_wayland_session() || frame == nullptr || frame->GetHandle() == nullptr)
+    if (frame == nullptr || frame->GetHandle() == nullptr)
         return false;
 
     GtkWidget* widget = GTK_WIDGET(frame->GetHandle());
@@ -197,7 +199,7 @@ static bool begin_wayland_frame_move(wxFrame* frame, wxMouseEvent& event)
 
     const wxPoint mouse_pos = ::wxGetMousePosition();
     gtk_window_begin_move_drag(GTK_WINDOW(toplevel), 1, mouse_pos.x, mouse_pos.y,
-                               static_cast<guint32>(event.GetTimestamp()));
+                               gtk_get_current_event_time());
     return true;
 }
 #endif
@@ -2205,7 +2207,7 @@ void BBLTopbar::OnChildDragMotion(wxMouseEvent& event)
     source->GetEventHandler()->ProcessEvent(cancel_event);
 
 #ifdef __WXGTK__
-    if (begin_wayland_frame_move(m_frame, event))
+    if (begin_frame_move(m_frame))
         return;
 #endif
 #ifdef __WXMSW__
@@ -2229,8 +2231,16 @@ void BBLTopbar::OnMouseLeftDown(wxMouseEvent& event)
     if (!is_action_tool)
     {
 #ifdef __WXGTK__
-        if (begin_wayland_frame_move(m_frame, event))
+        if (topbar_is_wayland_session() && begin_frame_move(m_frame))
             return;
+        // X11: start the move only after the drag threshold (see OnMouseMotion), otherwise
+        // the window manager would take the pointer on every click and break double-clicks.
+        m_child_drag_candidate = true;
+        m_child_drag_source = this;
+        m_child_drag_start_screen = mouse_pos;
+        if (!HasCapture())
+            CaptureMouse();
+        return;
 #endif
         CaptureMouse();
 #ifdef __WXMSW__
@@ -2260,6 +2270,7 @@ void BBLTopbar::OnMouseLeftUp(wxMouseEvent& event)
         wxAuiToolBarItem* released_item = FindToolByPosition(release_pos.x, release_pos.y);
         const bool activate = m_child_drag_candidate && pressed_item && released_item &&
                               pressed_item->GetId() == released_item->GetId() &&
+                              pressed_item != m_title_item && pressed_item->GetId() > 0 &&
                               GetToolEnabled(pressed_item->GetId());
 
         m_child_drag_candidate = false;
@@ -2309,7 +2320,7 @@ void BBLTopbar::OnMouseMotion(wxMouseEvent& event)
             ReleaseMouse();
 
 #ifdef __WXGTK__
-        if (begin_wayland_frame_move(m_frame, event))
+        if (begin_frame_move(m_frame))
             return;
 #endif
 #ifdef __WXMSW__
